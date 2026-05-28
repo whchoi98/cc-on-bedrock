@@ -5,6 +5,7 @@ import {
   DynamoDBClient,
   ScanCommand,
   UpdateItemCommand,
+  DeleteItemCommand,
 } from "@aws-sdk/client-dynamodb";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 import type { AttributeValue } from "@aws-sdk/client-dynamodb";
@@ -12,12 +13,23 @@ import type { AttributeValue } from "@aws-sdk/client-dynamodb";
 const region = process.env.AWS_REGION ?? "ap-northeast-2";
 const DEPT_BUDGETS_TABLE = process.env.DEPT_BUDGETS_TABLE ?? "cc-department-budgets";
 const USER_BUDGETS_TABLE = process.env.USER_BUDGETS_TABLE ?? "cc-user-budgets";
+const LIMITS_TABLE = process.env.LIMITS_TABLE ?? "cc-on-bedrock-limits";
+
+// USD → normalized-token conversion for syncing $ budgets into the ADR-014/015
+// cc-on-bedrock-limits table. Default 66667 ≈ 1_000_000 / $15 per 1M output tokens
+// (Sonnet output reference). This ratio holds approximately across Claude model
+// families because token-limit-enforcer's normalize-weights are calibrated to be
+// roughly $-proportional (Opus weight 5.0 ↔ $75/1M, Haiku 0.267 ↔ $4/1M, Sonnet
+// 1.0 ↔ $15/1M output). Override NORMALIZED_PER_USD when adding non-Anthropic
+// models or when AWS Bedrock pricing shifts materially.
+const NORMALIZED_PER_USD = Number(process.env.NORMALIZED_PER_USD ?? "66667");
 
 const dynamodb = new DynamoDBClient({ region });
 
 export interface DepartmentBudget {
   department: string;
-  monthlyBudget: number;
+  monthlyBudget: number;         // total dept cap (USD)
+  perUserMonthlyBudget: number;  // ADR-023: default per-member cap, used when user has no explicit budget
   currentSpend: number;
   updatedAt: string;
 }
@@ -25,8 +37,8 @@ export interface DepartmentBudget {
 export interface UserBudget {
   userId: string;
   department: string;
-  dailyTokenLimit: number;
-  monthlyBudget: number;
+  dailyTokenLimit: number;       // legacy: token-based limit, kept for backward compat (ADR-014 normalized tokens)
+  monthlyBudget: number;         // explicit per-user USD cap; 0 means inherit from dept.perUserMonthlyBudget
   currentSpend: number;
   updatedAt: string;
 }
@@ -53,8 +65,9 @@ export async function GET(req: NextRequest) {
       results.departments = (deptResult.Items ?? []).map((item) => {
         const u = unmarshall(item);
         return {
-          department: u.department ?? u.PK?.replace("DEPT#", "") ?? "unknown",
+          department: u.dept_id ?? u.department ?? u.PK?.replace("DEPT#", "") ?? "unknown",
           monthlyBudget: Number(u.monthlyBudget ?? 0),
+          perUserMonthlyBudget: Number(u.perUserMonthlyBudget ?? 0),  // ADR-023
           currentSpend: Number(u.currentSpend ?? 0),
           updatedAt: u.updatedAt ?? "",
         };
@@ -68,7 +81,7 @@ export async function GET(req: NextRequest) {
       results.users = (userResult.Items ?? []).map((item) => {
         const u = unmarshall(item);
         return {
-          userId: u.userId ?? u.PK?.replace("USER#", "") ?? "unknown",
+          userId: u.user_id ?? u.userId ?? u.PK?.replace("USER#", "") ?? "unknown",
           department: u.department ?? "default",
           dailyTokenLimit: Number(u.dailyTokenLimit ?? 100000),
           monthlyBudget: Number(u.monthlyBudget ?? 0),
@@ -99,11 +112,13 @@ export async function PUT(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { type, id, monthlyBudget, dailyTokenLimit } = body as {
+    const { type, id, monthlyBudget, perUserMonthlyBudget, dailyTokenLimit, allowedTiers } = body as {
       type: "department" | "user";
       id: string;
       monthlyBudget?: number;
+      perUserMonthlyBudget?: number;  // ADR-023: dept-only field
       dailyTokenLimit?: number;
+      allowedTiers?: string[];
     };
 
     if (!type || !id) {
@@ -113,17 +128,32 @@ export async function PUT(req: NextRequest) {
     const now = new Date().toISOString();
 
     if (type === "department") {
-      if (monthlyBudget === undefined) {
-        return NextResponse.json({ error: "monthlyBudget is required for department" }, { status: 400 });
+      // ADR-023: dept rows now carry two budget knobs — `monthlyBudget` (total cap)
+      // and `perUserMonthlyBudget` (default per-member cap). At least one must be set.
+      if (monthlyBudget === undefined && perUserMonthlyBudget === undefined) {
+        return NextResponse.json({ error: "monthlyBudget or perUserMonthlyBudget is required" }, { status: 400 });
+      }
+      const updateParts: string[] = ["updatedAt = :now"];
+      const exprVals: Record<string, { N: string } | { S: string } | { L: { S: string }[] }> = {
+        ":now": { S: now },
+      };
+      if (monthlyBudget !== undefined) {
+        updateParts.push("monthlyBudget = :budget");
+        exprVals[":budget"] = { N: String(monthlyBudget) };
+      }
+      if (perUserMonthlyBudget !== undefined) {
+        updateParts.push("perUserMonthlyBudget = :perUser");
+        exprVals[":perUser"] = { N: String(perUserMonthlyBudget) };
+      }
+      if (allowedTiers && Array.isArray(allowedTiers)) {
+        updateParts.push("allowedTiers = :tiers");
+        exprVals[":tiers"] = { L: allowedTiers.map(t => ({ S: t })) };
       }
       await dynamodb.send(new UpdateItemCommand({
         TableName: DEPT_BUDGETS_TABLE,
-        Key: { department: { S: id } },
-        UpdateExpression: "SET monthlyBudget = :budget, updatedAt = :now",
-        ExpressionAttributeValues: {
-          ":budget": { N: String(monthlyBudget) },
-          ":now": { S: now },
-        },
+        Key: { dept_id: { S: id } },
+        UpdateExpression: `SET ${updateParts.join(", ")}`,
+        ExpressionAttributeValues: exprVals,
       }));
     } else if (type === "user") {
       const updateParts: string[] = ["updatedAt = :now"];
@@ -146,10 +176,51 @@ export async function PUT(req: NextRequest) {
 
       await dynamodb.send(new UpdateItemCommand({
         TableName: USER_BUDGETS_TABLE,
-        Key: { userId: { S: id } },
+        Key: { user_id: { S: id } },
         UpdateExpression: `SET ${updateParts.join(", ")}`,
         ExpressionAttributeValues: exprValues,
       }));
+
+      // ADR-014/015: mirror $ monthlyBudget into cc-on-bedrock-limits LIMIT#monthly so
+      // the Stream-driven token-limit-enforcer (near-real-time) can enforce it on the
+      // Local Governance role. Without this, the only enforcement path is budget-check
+      // (5-min cron) which used to silently skip Local-only users.
+      // monthlyBudget > 0 → upsert LIMIT row; monthlyBudget === 0 → delete row so
+      // dept.perUserMonthlyBudget (ADR-023) takes over.
+      if (monthlyBudget !== undefined) {
+        if (monthlyBudget > 0) {
+          const maxNormalized = Math.floor(monthlyBudget * NORMALIZED_PER_USD);
+          await dynamodb.send(new UpdateItemCommand({
+            TableName: LIMITS_TABLE,
+            Key: {
+              PK: { S: `USER#${id}` },
+              SK: { S: "LIMIT#monthly" },
+            },
+            UpdateExpression: "SET max_normalized = :mx, source_usd = :usd, normalized_per_usd = :rate, updatedAt = :now",
+            ExpressionAttributeValues: {
+              ":mx": { N: String(maxNormalized) },
+              ":usd": { N: String(monthlyBudget) },
+              ":rate": { N: String(NORMALIZED_PER_USD) },
+              ":now": { S: now },
+            },
+          }));
+        } else {
+          // DynamoDB DeleteItem is a no-op when the item doesn't exist (it does
+          // NOT throw ResourceNotFoundException for missing rows — that exception
+          // is reserved for missing tables). Any other error (throttling,
+          // AccessDenied, network) must propagate to the outer catch so the PUT
+          // returns 500: swallowing here would let cc-user-budgets.monthlyBudget=0
+          // commit while LIMIT#monthly keeps the stale cap, leaving
+          // token-limit-enforcer blocking the user on an old threshold.
+          await dynamodb.send(new DeleteItemCommand({
+            TableName: LIMITS_TABLE,
+            Key: {
+              PK: { S: `USER#${id}` },
+              SK: { S: "LIMIT#monthly" },
+            },
+          }));
+        }
+      }
     } else {
       return NextResponse.json({ error: "Invalid type" }, { status: 400 });
     }

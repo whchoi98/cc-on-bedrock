@@ -1,7 +1,14 @@
+---
+status: Superseded
+date: 2026-04-03
+verification_required: false
+superseded_by: ADR-004
+---
+
 # ADR-001: EFS에서 EBS + S3 동기화 스토리지 전략으로 전환
 
 ## Status
-Proposed (2026-03-26)
+Superseded by [ADR-004](ADR-004-ec2-per-user-devenv.md) (2026-04-03)
 
 ## Context
 CC-on-Bedrock Enterprise Edition에서 4000명 사용자(1000명 동시)를 지원해야 함.
@@ -28,3 +35,19 @@ CC-on-Bedrock Enterprise Edition에서 4000명 사용자(1000명 동시)를 지�
 - EBS lifecycle 관리 복잡도 증가 (Lambda + Step Functions 필요)
 - AZ 이동 시 S3 복원 필요 (2-3분 소요)
 - 5분 주기 sync로 최대 5분 데이터 유실 가능
+
+## Implementation Outcome
+
+ADR-004 (EC2-per-user, 2026-04-03)가 더 단순한 아키텍처로 동일 목표를 달성하여 본 ADR을 대체함.
+
+| ADR-001 목표 | 달성 여부 | ADR-004에서의 구현 |
+|-------------|---------|------------------|
+| Per-user EBS gp3 격리 | **달성** | EC2 인스턴스 root volume (30GB gp3, encrypted) |
+| S3 incremental sync | **불필요** | EC2 Stop/Start가 EBS 상태를 자동 보존 |
+| EFS 제거 | **부분** | EC2 devenv는 EFS 미사용. Stack 04에 레거시 잔존 |
+| User 격리 | **달성** | EC2-per-user + per-user Security Group + IAM Profile |
+| Lambda + Step Functions | **불필요** | EC2 Stop/Start로 오케스트레이션 불필요 |
+
+### 레거시 잔존 항목
+- `cdk/lib/04-ecs-devenv-stack.ts`: EFS FileSystem 생성 (ECS devenv 레거시)
+- `shared/nextjs-app/src/lib/types.ts`: `storageType: "ebs" | "efs"` 타입 정의
