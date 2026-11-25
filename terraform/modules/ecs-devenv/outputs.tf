@@ -6,10 +6,6 @@ output "cluster_arn" {
   value = aws_ecs_cluster.this.arn
 }
 
-output "efs_id" {
-  value = aws_efs_file_system.this.id
-}
-
 output "cloudfront_domain" {
   value = aws_cloudfront_distribution.this.domain_name
 }
@@ -26,22 +22,30 @@ output "routing_table_name" {
   value = aws_dynamodb_table.routing.name
 }
 
-output "nginx_config_bucket" {
-  value = aws_s3_bucket.nginx_config.id
+output "nginx_config_bucket_name" {
+  value = aws_s3_bucket.user_data.id
 }
 
-output "ecr_repository_url" {
-  value = aws_ecr_repository.devenv.repository_url
+output "nginx_ecr_repository_url" {
+  value = aws_ecr_repository.nginx.repository_url
 }
 
-output "dlp_sg_open_id" {
-  value = aws_security_group.dlp_open.id
+output "user_data_bucket_name" {
+  value = aws_s3_bucket.user_data.id
 }
 
-output "dlp_sg_restricted_id" {
-  value = aws_security_group.dlp_restricted.id
+output "user_data_bucket_arn" {
+  value = aws_s3_bucket.user_data.arn
 }
 
-output "dlp_sg_locked_id" {
-  value = aws_security_group.dlp_locked.id
+output "nginx_security_group_id" {
+  value = aws_security_group.nginx.id
+}
+
+output "otel_collector_endpoint" {
+  value = "http://${aws_lb.otel_collector.dns_name}:4318"
+}
+
+output "otel_collector_security_group_id" {
+  value = aws_security_group.otel_collector_nlb.id
 }

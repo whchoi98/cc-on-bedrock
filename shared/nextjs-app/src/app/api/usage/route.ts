@@ -12,6 +12,8 @@ import {
   getModelSummaries,
   getDailyUsage,
   getTotalUsage,
+  getUserDailyTrend,
+  getToolSummaries,
 } from "@/lib/usage-client";
 
 export async function GET(req: NextRequest) {
@@ -29,8 +31,17 @@ export async function GET(req: NextRequest) {
   try {
     switch (action) {
       case "spend_logs": {
-        // SpendLog-compatible format for analytics dashboard
-        const effectiveUserId = session.user.isAdmin ? userId : session.user.id;
+        // ADR-031 (B′): DynamoDB usage PK is USER#{email.lower()}. Admins may query
+        // an explicit user_id (email); non-admins are scoped to their own email.
+        // Lowercase BOTH paths — a mixed-case admin-supplied email would miss the PK.
+        const effectiveUserId = session.user.isAdmin
+          ? userId?.trim().toLowerCase()
+          : (session.user.email ?? "").trim().toLowerCase();
+        // An empty key would make getUsageRecords fall back to an unscoped Scan
+        // (every user's rows) — never allow that for a non-admin.
+        if (!session.user.isAdmin && !effectiveUserId) {
+          return NextResponse.json({ error: "no email on account" }, { status: 403 });
+        }
         const records = await getUsageRecords({
           startDate,
           endDate,
@@ -71,7 +82,15 @@ export async function GET(req: NextRequest) {
       }
 
       case "spend_per_day": {
-        const effectiveUserId = session.user.isAdmin ? userId : session.user.id;
+        // ADR-031: rows are keyed USER#{email.lower()} — a subdomain never matches.
+        const effectiveUserId = session.user.isAdmin
+          ? userId?.trim().toLowerCase()
+          : (session.user.email ?? "").trim().toLowerCase();
+        // An empty key would make getUsageRecords fall back to an unscoped Scan
+        // (every user's rows) — never allow that for a non-admin.
+        if (!session.user.isAdmin && !effectiveUserId) {
+          return NextResponse.json({ error: "no email on account" }, { status: 403 });
+        }
         const daily = await getDailyUsage({ startDate, endDate, userId: effectiveUserId });
         return NextResponse.json({ success: true, data: daily });
       }
@@ -80,8 +99,23 @@ export async function GET(req: NextRequest) {
         if (!session.user.isAdmin) {
           return NextResponse.json({ error: "Admin access required" }, { status: 403 });
         }
-        const total = await getTotalUsage();
+        const total = await getTotalUsage({ startDate, endDate });
         return NextResponse.json({ success: true, data: total });
+      }
+
+      // ADR-014: cost/tokens split by CLI (Claude Code vs Codex). Admins see all
+      // users; everyone else only their own rows.
+      case "tool_summaries": {
+        const effectiveUserId = session.user.isAdmin
+          ? userId?.trim().toLowerCase()
+          : (session.user.email ?? "").trim().toLowerCase();
+        // An empty key would make getUsageRecords fall back to an unscoped Scan
+        // (every user's rows) — never allow that for a non-admin.
+        if (!session.user.isAdmin && !effectiveUserId) {
+          return NextResponse.json({ error: "no email on account" }, { status: 403 });
+        }
+        const tools = await getToolSummaries({ startDate, endDate, userId: effectiveUserId });
+        return NextResponse.json({ success: true, data: tools });
       }
 
       case "user_summaries": {
@@ -116,6 +150,49 @@ export async function GET(req: NextRequest) {
             architecture: "Direct Bedrock",
           },
         });
+      }
+
+      case "user_daily_trend": {
+        // Date-range validation (bound the scan window up front).
+        if (!startDate || !endDate) {
+          return NextResponse.json({ error: "start_date and end_date are required" }, { status: 400 });
+        }
+        if (startDate > endDate) {
+          return NextResponse.json({ error: "start_date must be <= end_date" }, { status: 400 });
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        if (startDate > today || endDate > today) {
+          return NextResponse.json({ error: "date range cannot be in the future" }, { status: 400 });
+        }
+        const spanDays = Math.round(
+          (Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000,
+        );
+        if (spanDays > 92) {
+          return NextResponse.json({ error: "date range too large (max 92 days)" }, { status: 400 });
+        }
+
+        // Fail-CLOSED RBAC scope from the session (never from client params).
+        const rawTopN = Number(searchParams.get("top_n"));
+        const topN = Number.isFinite(rawTopN) && rawTopN > 0 ? Math.min(Math.trunc(rawTopN), 15) : 8;
+        let scope: { department?: string; userId?: string };
+        if (session.user.isAdmin) {
+          scope = {};
+        } else if (session.user.isDeptManager) {
+          if (!session.user.department) {
+            return NextResponse.json({ error: "no department on account" }, { status: 403 });
+          }
+          scope = { department: session.user.department };
+        } else {
+          // ADR-031: usage PK is the lowercased email, not the subdomain.
+          const email = (session.user.email ?? "").trim().toLowerCase();
+          if (!email) {
+            return NextResponse.json({ error: "no email on account" }, { status: 403 });
+          }
+          scope = { userId: email };
+        }
+
+        const trend = await getUserDailyTrend({ startDate, endDate, topN, ...scope });
+        return NextResponse.json({ success: true, data: trend });
       }
 
       // Legacy compatibility: key_spend_list returns empty (no API keys in direct mode)

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { clientTool } from "@/lib/client-tool";
 import {
   Route53ResolverClient,
   ListFirewallRuleGroupAssociationsCommand,
@@ -21,6 +22,7 @@ import {
   ListUsersCommand,
   type AttributeType,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { getDeploymentMode } from "@/lib/deployment-mode";
 
 const region = process.env.AWS_REGION ?? "ap-northeast-2";
 const vpcId = process.env.VPC_ID ?? "";
@@ -77,11 +79,11 @@ export async function GET(req: NextRequest) {
           ruleGroups.push({ ...assoc, rules });
         }
 
-        // Get Security Groups
+        // Get Security Groups (DevEnv DLP SGs; governance mode has none, so skip the lookup)
         const sgIds = Object.values(DLP_SGS);
-        const sgResult = await ec2Client.send(
-          new DescribeSecurityGroupsCommand({ GroupIds: sgIds })
-        );
+        const sgResult = getDeploymentMode() === "devenv"
+          ? await ec2Client.send(new DescribeSecurityGroupsCommand({ GroupIds: sgIds }))
+          : { SecurityGroups: [] };
         const securityGroups = (sgResult.SecurityGroups ?? []).map((sg) => {
           const policy = Object.entries(DLP_SGS).find(([, id]) => id === sg.GroupId)?.[0] ?? "unknown";
           return {
@@ -150,10 +152,10 @@ export async function GET(req: NextRequest) {
           enabled: u.Enabled ?? false,
           status: u.UserStatus ?? "",
           subdomain: getAttr(u.Attributes, "custom:subdomain") ?? "",
-          securityPolicy: getAttr(u.Attributes, "custom:security_policy") ?? "open",
+          securityPolicy: getAttr(u.Attributes, "custom:security_policy") ?? "restricted",
           containerOs: getAttr(u.Attributes, "custom:container_os") ?? "ubuntu",
           resourceTier: getAttr(u.Attributes, "custom:resource_tier") ?? "standard",
-          hasContainer: !!getAttr(u.Attributes, "custom:container_id"),
+          hasEnvironment: !!getAttr(u.Attributes, "custom:subdomain"),
           createdAt: u.UserCreateDate?.toISOString() ?? "",
         }));
         return NextResponse.json({ success: true, data: users });
@@ -164,7 +166,7 @@ export async function GET(req: NextRequest) {
         const startTime = new Date(Date.now() - hours * 3600000);
 
         // Fetch CloudTrail events for key services
-        const [bedrockEvents, cognitoEvents, ecsEvents] = await Promise.all([
+        const [bedrockEvents, cognitoEvents, ec2Events] = await Promise.all([
           ctClient.send(new LookupEventsCommand({
             LookupAttributes: [{ AttributeKey: "EventSource", AttributeValue: "bedrock.amazonaws.com" }],
             StartTime: startTime, MaxResults: 20,
@@ -174,29 +176,33 @@ export async function GET(req: NextRequest) {
             StartTime: startTime, MaxResults: 20,
           })).catch(() => ({ Events: [] })),
           ctClient.send(new LookupEventsCommand({
-            LookupAttributes: [{ AttributeKey: "EventSource", AttributeValue: "ecs.amazonaws.com" }],
+            LookupAttributes: [{ AttributeKey: "EventSource", AttributeValue: "ec2.amazonaws.com" }],
             StartTime: startTime, MaxResults: 20,
           })).catch(() => ({ Events: [] })),
         ]);
 
         const formatEvents = (events: typeof bedrockEvents.Events, source: string) =>
-          (events ?? []).map((e) => ({
-            time: e.EventTime?.toISOString() ?? "",
-            source,
-            event: e.EventName ?? "",
-            user: e.Username ?? "",
-            sourceIp: (() => {
-              try { return e.CloudTrailEvent ? JSON.parse(e.CloudTrailEvent).sourceIPAddress : ""; } catch { return ""; }
-            })(),
-            errorCode: (() => {
-              try { return e.CloudTrailEvent ? JSON.parse(e.CloudTrailEvent).errorCode : ""; } catch { return ""; }
-            })(),
-          }));
+          (events ?? []).map((e) => {
+            let ct: { sourceIPAddress?: string; errorCode?: string; userAgent?: string;
+              requestParameters?: { modelId?: string } | null } = {};
+            try { ct = (e.CloudTrailEvent ? JSON.parse(e.CloudTrailEvent) : null) ?? {}; } catch { /* keep {} */ }
+            const model = ct.requestParameters?.modelId ?? "";
+            return {
+              time: e.EventTime?.toISOString() ?? "",
+              source,
+              event: e.EventName ?? "",
+              user: e.Username ?? "",
+              sourceIp: ct.sourceIPAddress ?? "",
+              errorCode: ct.errorCode ?? "",
+              // ADR-014: Claude Code vs Codex attribution for Bedrock inference events.
+              ...(source === "Bedrock" ? { model, tool: clientTool(ct.userAgent, model) } : {}),
+            };
+          });
 
         const allEvents = [
           ...formatEvents(bedrockEvents.Events, "Bedrock"),
           ...formatEvents(cognitoEvents.Events, "Cognito"),
-          ...formatEvents(ecsEvents.Events, "ECS"),
+          ...formatEvents(ec2Events.Events, "EC2"),
         ].sort((a, b) => b.time.localeCompare(a.time));
 
         return NextResponse.json({ success: true, data: allEvents });

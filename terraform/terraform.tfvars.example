@@ -1,28 +1,43 @@
 # Copy this file to terraform.tfvars and customise.
-# Values below match the CDK defaults in cdk/config/default.ts.
+# Terraform is the canonical IaC surface.
 
 aws_region = "ap-northeast-2"
 
-# Network
-vpc_name              = "cc-on-bedrock-vpc"
-vpc_cidr              = "10.0.0.0/16"
-public_subnet_cidr_a  = "10.0.1.0/24"
-public_subnet_cidr_c  = "10.0.2.0/24"
-private_subnet_cidr_a = "10.0.16.0/20"
-private_subnet_cidr_c = "10.0.32.0/20"
-isolated_subnet_cidr_a = "10.0.100.0/23"
-isolated_subnet_cidr_c = "10.0.102.0/23"
+# Network — existing VPC (the stack never creates a VPC/subnets/NAT/IGW)
+vpc_name            = "cc-on-bedrock"
+vpc_id              = "vpc-0123456789abcdef0"
+public_subnet_ids   = ["subnet-aaaa", "subnet-bbbb"]
+private_subnet_ids  = ["subnet-cccc", "subnet-dddd"] # NAT egress, two AZs
+isolated_subnet_ids = ["subnet-eeee", "subnet-ffff"]
+# Interface endpoints to add; drop any the VPC already has with private DNS.
+interface_endpoint_services = ["ssm", "ssmmessages", "ec2messages", "ecr.api", "ecr.dkr", "bedrock-runtime", "logs"]
+# SGs of endpoints the VPC already had; the locked DevEnv tier reaches only endpoint SGs on 443.
+existing_vpc_endpoint_security_group_ids = []
 
 # Domain
 domain_name   = "example.com"
 dev_subdomain = "dev"
 
 # Models
-opus_model_id   = "global.anthropic.claude-opus-4-6-v1[1m]"
-sonnet_model_id = "global.anthropic.claude-sonnet-4-6[1m]"
+opus_model_id   = "global.anthropic.claude-opus-5-5"
+sonnet_model_id = "global.anthropic.claude-sonnet-5-5"
+codex_model_id  = "global.openai.gpt-6.1-sol" # Codex CLI (ADR-014)
+# enable_mantle         = true                 # Codex -p mantle (web search) for unlimited-cost users; NOT metered (ADR-014)
+# shared_user_pool_name = "<existing-pool-name>" # ADR-016: use another stack's Cognito pool; access = cc-* role group membership
+# codex_mantle_model_id = "openai.gpt-6.1-sol" # us-east-1 bedrock-mantle model
+# Session insights: Local CLI session reports + daily Haiku analysis (aggregate numbers only)
+# enable_session_insights   = true
+# session_insights_model_id = "global.anthropic.claude-haiku-5-5"
+# session_insights_language = "ko"
 
 # Compute
-litellm_instance_type   = "t4g.xlarge"
-ecs_host_instance_type  = "m7g.4xlarge"
 dashboard_instance_type = "t4g.xlarge"
-rds_instance_type       = "db.t4g.medium"
+dashboard_image_tag     = "replace-with-commit-sha" # Required; must match the pushed dashboard image tag and must not be latest.
+devenv_instance_type    = "t4g.large"
+ecs_cluster_name        = "cc-on-bedrock-devenv"
+daily_budget_usd        = 50 # per-user USD caps; any one exceeded = blocked (ADR-008)
+weekly_budget_usd       = 0  # 0 = no global weekly cap (set per user/dept in Admin → Budgets)
+monthly_budget_usd      = 0  # 0 = no global monthly cap
+# "governance" (default): dashboard + local installer, no EC2. "devenv": adds per-user EC2 DevEnvs.
+# Existing devenv stacks: set "devenv" here; "governance" destroys every DevEnv resource.
+deployment_mode = "governance"

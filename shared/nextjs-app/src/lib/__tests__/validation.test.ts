@@ -9,7 +9,7 @@ describe('createUserSchema', () => {
     containerOs: 'ubuntu' as const,
     resourceTier: 'standard' as const,
     securityPolicy: 'restricted' as const,
-    storageType: 'ebs' as const,
+    role: 'user' as const,
   };
 
   it('accepts valid input', () => {
@@ -24,11 +24,16 @@ describe('createUserSchema', () => {
     if (result.success) expect(result.data.department).toBe('default');
   });
 
-  it('defaults storageType to "ebs"', () => {
-    const { storageType, ...rest } = validInput;
-    const result = createUserSchema.safeParse(rest);
-    expect(result.success).toBe(true);
-    if (result.success) expect(result.data.storageType).toBe('ebs');
+  it('requires a role', () => {
+    expect(createUserSchema.safeParse({ ...validInput, role: undefined }).success).toBe(false);
+  });
+
+  it('rejects an unknown role', () => {
+    expect(createUserSchema.safeParse({ ...validInput, role: 'superuser' }).success).toBe(false);
+  });
+
+  it('accepts dept-manager role', () => {
+    expect(createUserSchema.safeParse({ ...validInput, role: 'dept-manager' }).success).toBe(true);
   });
 
   it('rejects invalid email', () => {
@@ -85,14 +90,17 @@ describe('createUserSchema', () => {
     const result = createUserSchema.safeParse({ ...validInput, securityPolicy: 'none' });
     expect(result.success).toBe(false);
   });
-
-  it('rejects invalid storageType', () => {
-    const result = createUserSchema.safeParse({ ...validInput, storageType: 'ssd' });
-    expect(result.success).toBe(false);
-  });
 });
 
 describe('updateUserSchema', () => {
+  it('accepts a role change', () => {
+    expect(updateUserSchema.safeParse({ username: 'u', role: 'admin' }).success).toBe(true);
+  });
+
+  it('rejects an unknown role', () => {
+    expect(updateUserSchema.safeParse({ username: 'u', role: 'superuser' }).success).toBe(false);
+  });
+
   it('accepts username only', () => {
     const result = updateUserSchema.safeParse({ username: 'user123' });
     expect(result.success).toBe(true);
@@ -131,15 +139,15 @@ describe('startContainerSchema', () => {
 });
 
 describe('stopContainerSchema', () => {
-  it('accepts valid task ARN', () => {
+  it('accepts valid subdomain', () => {
     const result = stopContainerSchema.safeParse({
-      taskArn: 'arn:aws:ecs:ap-northeast-2:180294183052:task/cc-on-bedrock-devenv/abc123',
+      subdomain: 'user01',
     });
     expect(result.success).toBe(true);
   });
 
-  it('rejects invalid ARN format', () => {
-    const result = stopContainerSchema.safeParse({ taskArn: 'not-an-arn' });
+  it('rejects invalid subdomain', () => {
+    const result = stopContainerSchema.safeParse({ subdomain: '../hack' });
     expect(result.success).toBe(false);
   });
 });

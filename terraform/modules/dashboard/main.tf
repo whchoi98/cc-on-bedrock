@@ -1,9 +1,47 @@
 ###############################################################################
 # Dashboard Module - EC2 ASG, ALB, CloudFront
-# Equivalent to cdk/lib/05-dashboard-stack.ts
+# Dashboard hosting module
 ###############################################################################
 
 data "aws_region" "current" {}
+data "aws_caller_identity" "current" {}
+
+locals {
+  dashboard_domain = "${var.dashboard_subdomain}.${var.domain_name}"
+  runtime_env = {
+    AWS_ACCOUNT_ID        = data.aws_caller_identity.current.account_id
+    AWS_REGION            = data.aws_region.current.name
+    COGNITO_CLI_CLIENT_ID = var.cognito_cli_public_client_id
+    COGNITO_CLIENT_ID     = var.user_pool_client_id
+    COGNITO_GROUP_PREFIX  = var.cognito_group_prefix
+    COGNITO_ISSUER        = "https://cognito-idp.${data.aws_region.current.name}.amazonaws.com/${var.user_pool_id}"
+    COGNITO_USER_POOL_ID  = var.user_pool_id
+    CCDASH_URL            = var.ccdash_url
+    CODEX_MODEL_ID        = var.codex_model_id
+    # DevEnv edge auth reads the dashboard session cookie, then strips NextAuth
+    # cookies before forwarding to user-controlled origins.
+    COOKIE_DOMAIN                  = ".${var.domain_name}"
+    DASHBOARD_URL                  = "https://${local.dashboard_domain}"
+    DEPLOYMENT_MODE                = var.deployment_mode
+    DEV_SUBDOMAIN                  = var.dev_subdomain
+    DNS_FIREWALL_RULE_GROUP_ID     = var.dns_firewall_rule_group_id
+    DOMAIN_NAME                    = var.domain_name
+    INSTANCE_TABLE                 = var.instance_table_name
+    LAUNCH_TEMPLATE                = var.devenv_launch_template_name
+    NEXTAUTH_URL                   = "https://${local.dashboard_domain}"
+    OTEL_EXPORTER_OTLP_ENDPOINT    = var.otel_collector_endpoint
+    PRIVATE_SUBNET_IDS             = join(",", var.private_subnet_ids)
+    ROUTING_TABLE                  = var.routing_table_name
+    SESSIONS_TABLE                 = var.sessions_table_name
+    SESSION_INSIGHTS_FUNCTION_NAME = var.session_insights_function_name
+    SG_DEVENV_LOCKED               = var.devenv_sg_locked_id
+    SG_DEVENV_OPEN                 = var.devenv_sg_open_id
+    SG_DEVENV_RESTRICTED           = var.devenv_sg_restricted_id
+    USAGE_TRACKER_FUNCTION_NAME    = var.usage_tracker_function_name
+    VPC_ID                         = var.vpc_id
+  }
+  runtime_env_file = join("\n", [for key, value in local.runtime_env : "${key}=${value}"])
+}
 
 # ---- Security Groups ---------------------------------------------------------
 resource "aws_security_group" "alb" {
@@ -11,14 +49,7 @@ resource "aws_security_group" "alb" {
   description = "Dashboard ALB SG"
   vpc_id      = var.vpc_id
 
-  # CloudFront managed prefix list for ap-northeast-2
-  ingress {
-    description     = "Allow CloudFront"
-    from_port       = 443
-    to_port         = 443
-    protocol        = "tcp"
-    prefix_list_ids = ["pl-22a6434b"]
-  }
+  # Ingress: only the CloudFront VPC-origin service SG (aws_vpc_security_group_ingress_rule.alb_from_cloudfront).
 
   egress {
     from_port   = 0
@@ -54,12 +85,13 @@ resource "aws_security_group" "ec2" {
 }
 
 # ---- ALB ---------------------------------------------------------------------
+# Internal only: CloudFront reaches it through a VPC origin, never the internet.
 resource "aws_lb" "this" {
   name               = "cc-dashboard-alb"
-  internal           = false
+  internal           = true
   load_balancer_type = "application"
   security_groups    = [aws_security_group.alb.id]
-  subnets            = var.public_subnet_ids
+  subnets            = var.private_subnet_ids
 
   tags = { Name = "cc-dashboard-alb" }
 }
@@ -107,6 +139,14 @@ resource "aws_launch_template" "this" {
 
   vpc_security_group_ids = [aws_security_group.ec2.id]
 
+  # IMDSv2 required; hop limit 2 so the Docker container (one extra hop) can reach
+  # IMDS and assume the dashboard EC2 instance role for AWS SDK calls.
+  metadata_options {
+    http_tokens                 = "required"
+    http_endpoint               = "enabled"
+    http_put_response_hop_limit = 2
+  }
+
   block_device_mappings {
     device_name = "/dev/xvda"
     ebs {
@@ -116,39 +156,60 @@ resource "aws_launch_template" "this" {
     }
   }
 
+  # Deploy the real Next.js dashboard from the Terraform-managed ECR repository.
+  # NEXTAUTH_SECRET is fetched from SSM at boot so it is not embedded in user_data
+  # or the launch template. AWS creds come from the instance role.
   user_data = base64encode(<<-USERDATA
 #!/bin/bash
 set -euo pipefail
 
-# Install Node.js 20
-curl -fsSL https://rpm.nodesource.com/setup_20.x | bash -
-yum install -y nodejs
+REGION="${data.aws_region.current.name}"
+ACCOUNT="${data.aws_caller_identity.current.account_id}"
+REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+IMAGE="${var.dashboard_ecr_repository_url}:${var.dashboard_image_tag}"
+NEXTAUTH_SECRET_PARAM="${var.nextauth_secret_ssm_parameter_arn}"
 
-# Install PM2
-npm install -g pm2
+retry() {
+  local delay=5
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if "$@"; then
+      return 0
+    fi
+    sleep "$delay"
+    delay=$((delay * 2))
+  done
+  "$@"
+}
 
-# TODO: Deploy Next.js app from S3/CodeDeploy
-# For now, create placeholder
-mkdir -p /opt/dashboard
-cd /opt/dashboard
+login_ecr() {
+  aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+}
 
-cat > server.js << INNEREOF
-const http = require('http');
-const server = http.createServer((req, res) => {
-  if (req.url === '/api/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok' }));
-  } else {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end('<h1>CC-on-Bedrock Dashboard</h1><p>Next.js app will be deployed here.</p>');
-  }
-});
-server.listen(3000, () => console.log('Dashboard running on port 3000'));
-INNEREOF
+# Docker (AL2023)
+dnf install -y docker
+systemctl enable --now docker
 
-pm2 start server.js --name dashboard
-pm2 startup
-pm2 save
+# Runtime env written from TF runtime_env. Secret values are fetched below.
+# Next.js standalone server binds 0.0.0.0:3000.
+umask 077
+cat > /opt/dashboard.env << 'ENVEOF'
+${local.runtime_env_file}
+ENVEOF
+NEXTAUTH_SECRET="$(retry aws ssm get-parameter --name "$NEXTAUTH_SECRET_PARAM" --with-decryption --query 'Parameter.Value' --output text --region "$REGION")"
+{
+  echo "NODE_ENV=production"
+  echo "PORT=3000"
+  echo "HOSTNAME=0.0.0.0"
+  printf 'NEXTAUTH_SECRET=%s\n' "$NEXTAUTH_SECRET"
+} >> /opt/dashboard.env
+chmod 600 /opt/dashboard.env
+
+# ECR auth + pull + run
+retry login_ecr
+retry docker pull "$IMAGE"
+docker rm -f dashboard 2>/dev/null || true
+docker run -d --name dashboard --restart always --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 -p 3000:3000 --env-file /opt/dashboard.env "$IMAGE"
 USERDATA
   )
 
@@ -169,7 +230,17 @@ resource "aws_autoscaling_group" "this" {
 
   launch_template {
     id      = aws_launch_template.this.id
-    version = "$Latest"
+    version = aws_launch_template.this.latest_version
+  }
+
+  # Roll instances when the launch template changes (new image / runtime env):
+  # bring up a fresh instance, wait for ELB health, then terminate the old one.
+  instance_refresh {
+    strategy = "Rolling"
+    preferences {
+      min_healthy_percentage = 100
+      instance_warmup        = 300
+    }
   }
 
   tag {
@@ -179,20 +250,90 @@ resource "aws_autoscaling_group" "this" {
   }
 }
 
+# ---- CloudFront Certificate --------------------------------------------------
+resource "aws_acm_certificate" "cloudfront" {
+  provider          = aws.us_east_1
+  domain_name       = local.dashboard_domain
+  validation_method = "DNS"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+
+  tags = { Name = "cc-on-bedrock-dashboard-cloudfront" }
+}
+
+resource "aws_route53_record" "cloudfront_cert_validation" {
+  for_each = {
+    for dvo in aws_acm_certificate.cloudfront.domain_validation_options : dvo.domain_name => {
+      name   = dvo.resource_record_name
+      record = dvo.resource_record_value
+      type   = dvo.resource_record_type
+    }
+  }
+
+  zone_id         = var.hosted_zone_id
+  name            = each.value.name
+  type            = each.value.type
+  records         = [each.value.record]
+  ttl             = 300
+  allow_overwrite = true
+}
+
+resource "aws_acm_certificate_validation" "cloudfront" {
+  provider                = aws.us_east_1
+  certificate_arn         = aws_acm_certificate.cloudfront.arn
+  validation_record_fqdns = [for r in aws_route53_record.cloudfront_cert_validation : r.fqdn]
+}
+
+# ---- CloudFront VPC origin -> internal ALB ------------------------------------
+resource "aws_cloudfront_vpc_origin" "alb" {
+  vpc_origin_endpoint_config {
+    name                   = "cc-dashboard-alb"
+    arn                    = aws_lb.this.arn
+    http_port              = 80
+    https_port             = 443
+    origin_protocol_policy = "https-only"
+
+    origin_ssl_protocols {
+      items    = ["TLSv1.2"]
+      quantity = 1
+    }
+  }
+
+  tags = { Name = "cc-dashboard-vpc-origin" }
+}
+
+# CloudFront creates this service-managed SG in the VPC with the first VPC origin;
+# read it after the origin exists so a fresh VPC also works.
+data "aws_security_group" "cloudfront_vpc_origin" {
+  vpc_id = var.vpc_id
+  name   = "CloudFront-VPCOrigins-Service-SG"
+
+  depends_on = [aws_cloudfront_vpc_origin.alb]
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_from_cloudfront" {
+  security_group_id            = aws_security_group.alb.id
+  description                  = "CloudFront VPC origin"
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+  referenced_security_group_id = data.aws_security_group.cloudfront_vpc_origin.id
+}
+
 # ---- CloudFront Distribution -------------------------------------------------
 resource "aws_cloudfront_distribution" "this" {
   comment = "CC-on-Bedrock Dashboard"
   enabled = true
+  aliases = [local.dashboard_domain]
 
   origin {
     domain_name = aws_lb.this.dns_name
     origin_id   = "dashboard-alb"
 
-    custom_origin_config {
-      http_port              = 80
-      https_port             = 443
-      origin_protocol_policy = "https-only"
-      origin_ssl_protocols   = ["TLSv1.2"]
+    vpc_origin_config {
+      vpc_origin_id = aws_cloudfront_vpc_origin.alb.id
     }
 
     custom_header {
@@ -220,7 +361,9 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true
+    acm_certificate_arn      = aws_acm_certificate_validation.cloudfront.certificate_arn
+    minimum_protocol_version = "TLSv1.2_2021"
+    ssl_support_method       = "sni-only"
   }
 
   tags = { Name = "cc-dashboard-cloudfront" }
@@ -228,9 +371,10 @@ resource "aws_cloudfront_distribution" "this" {
 
 # ---- Route 53 Record ---------------------------------------------------------
 resource "aws_route53_record" "dashboard" {
-  zone_id = var.hosted_zone_id
-  name    = "dashboard.${var.domain_name}"
-  type    = "A"
+  zone_id         = var.hosted_zone_id
+  name            = local.dashboard_domain
+  type            = "A"
+  allow_overwrite = true
 
   alias {
     name                   = aws_cloudfront_distribution.this.domain_name

@@ -1,50 +1,50 @@
 # Agent Module
 
 ## Role
-Bedrock AgentCore Runtime에 배포되는 AI Assistant 에이전트. Strands 프레임워크 기반.
+Bedrock AgentCore Runtime에 배포되는 AI Assistant (Strands). Slack과 대시보드 `/api/ai/runtime`이 호출하며, 도구는 AgentCore Gateway(MCP)의 Lambda 타깃에서 동적으로 가져온다. 대시보드 `/api/ai`는 이 에이전트를 거치지 않고 Bedrock Converse를 직접 호출한다.
 
 ## Key Files
-- `agent.py` - Strands Agent + BedrockAgentCoreApp 엔트리포인트, 5개 @tool 정의
-- `Dockerfile` - Python 3.11 기반 컨테이너 이미지
-- `requirements.txt` - bedrock-agentcore, strands-agents, boto3, requests
-
-## AgentCore Resources
-- **Runtime:** `cconbedrock_agent-xcceE4DydC` (ECR: cc-on-bedrock/agent)
-- **Gateway:** `cconbedrock-analytics-gateway-sscxn8kufm` (MCP)
-- **IAM Role:** `AWSopsAgentCoreRole`
-
-## Tools
-| Tool | Data Source | Description |
-|------|-----------|-------------|
-| `get_spend_summary` | LiteLLM API → **DynamoDB 전환 필요** | 사용자별 요청/토큰/비용 집계 |
-| `get_api_key_budgets` | LiteLLM API → **제거 예정** (IAM 기반 제어로 전환) | API Key 예산/사용률 |
-| `get_system_health` | LiteLLM API → **DynamoDB 전환 필요** | 시스템 상태 |
-| `get_container_status` | ECS API | 컨테이너 상태/사용자 할당 |
-| `get_container_metrics` | CloudWatch | CPU/Memory/Network 메트릭 |
-
-**⚠ Note:** agent.py의 analytics tools (get_spend_summary, get_api_key_budgets, get_system_health)는 아직 LiteLLM API를 호출하지만, Dashboard는 이미 DynamoDB로 전환 완료. Agent 코드도 DynamoDB 기반으로 마이그레이션 필요.
+- `agent.py` - `BedrockAgentCoreApp` 엔트리포인트(`@app.entrypoint`, `app.run()`). `GATEWAY_URL`(또는 payload의 `gateway_url`)로 MCP 클라이언트를 열어 도구 목록을 받고, 모델은 `BEDROCK_MODEL_ID`(기본 `global.anthropic.claude-sonnet-5`). Gateway 연결이 없거나 실패하면 도구 없이 응답하되 실시간 데이터를 지어내지 않도록 안내한다.
+- `streamable_http_sigv4.py` - Gateway 호출용 SigV4 서명 streamable HTTP transport
+- `lambda/cc_ecs_mcp.py` (`get_container_status`, `get_efs_info`), `lambda/cc_cloudwatch_mcp.py` (`get_container_metrics`), `lambda/cc_dynamodb_mcp.py` (`get_spend_summary`, `get_budget_status`, `get_system_health`, `get_user_usage`, `get_department_usage`) - Gateway Lambda 타깃 (총 8개 도구)
+- `lambda/create_targets.py` - Gateway(`cconbedrock-gateway`)와 Lambda 타깃 생성. `ACCOUNT_ID`가 없으면 STS로 조회
+- `Dockerfile` (Python 3.11), `requirements.txt` (bedrock-agentcore, strands-agents, strands-agents-tools, boto3, requests)
 
 ## Commands
 ```bash
-# Build & push
-docker build --platform linux/arm64 -t 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest .
-docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest
+# Build and push an explicitly configured immutable image.
+: "${ACCOUNT_ID:?set account}" "${REGION:?set region}" "${AGENT_IMAGE_TAG:?set image tag}"
+AGENT_IMAGE="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com/cc-on-bedrock/agent:${AGENT_IMAGE_TAG}"
+docker build --platform linux/arm64 -t "$AGENT_IMAGE" agent/
+docker push "$AGENT_IMAGE"
 
-# Update AgentCore Runtime (after ECR push)
+# AgentCore Runtime 업데이트
 aws bedrock-agentcore-control update-agent-runtime \
-  --agent-runtime-id cconbedrock_agent-xcceE4DydC \
-  --agent-runtime-artifact '{"containerConfiguration":{"containerUri":"061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest"}}' \
-  --region ap-northeast-2
+  --agent-runtime-id "${RUNTIME_ID:?set runtime ID}" \
+  --agent-runtime-artifact "$(jq -nc --arg uri "$AGENT_IMAGE" '{containerConfiguration:{containerUri:$uri}}')" \
+  --region "$REGION"
 
-# Test invocation
-aws bedrock-agentcore invoke-agent-runtime \
-  --agent-runtime-arn arn:aws:bedrock-agentcore:ap-northeast-2:061525506239:runtime/cconbedrock_agent-xcceE4DydC \
-  --qualifier DEFAULT \
-  --payload $(echo -n '{"prompt":"hello"}' | base64 -w0) \
-  --region ap-northeast-2 /tmp/response.json
+# Gateway Lambda 타깃 생성
+python3 agent/lambda/create_targets.py
 ```
 
+## Known gaps
+Local source checks (no AWS calls):
+
+```bash
+python3 -m py_compile agent/agent.py agent/streamable_http_sigv4.py agent/lambda/*.py
+```
+
+Compilation does not validate Runtime/Gateway behavior. Live integration requires
+configured resources and an isolated test identity; there is no dedicated local
+agent behavior test suite here.
+
+- AgentCore Runtime·Gateway·Memory와 Gateway 타깃은 Terraform 밖에서 생성된다(`create_targets.py`, CLI). Terraform 단일 IaC 원칙(ADR-001)과 맞지 않으므로, 이 영역을 확장할 때는 Terraform 이관을 먼저 검토한다.
+- `SKILL_PROMPT`와 `cc_ecs_mcp.py`는 아직 ECS 컨테이너 + EFS 모델을 가정한다. 현재 DevEnv는 per-user EC2 + 2-볼륨 EBS다(ADR-002).
+
 ## Rules
-- `ECS_CLUSTER_NAME` 환경변수 필요 (LiteLLM 관련 환경변수는 DynamoDB 전환 후 제거 예정)
-- `@app.entrypoint` 데코레이터로 AgentCore Runtime 서비스 계약 준수
-- `app.run()` 으로 AgentCore가 실행 제어
+- The dashboard `/api/ai/runtime` currently requires both a NextAuth session
+  (middleware) and its configured bearer key (handler). External bearer-only
+  calls are blocked; direct AgentCore invocation is a separate AWS-authenticated path.
+- AgentCore Runtime 서비스 계약을 위해 `@app.entrypoint`와 `app.run()`을 유지한다.
+- Account ID, Runtime ID, 리전은 환경변수나 SSM으로 받는다.

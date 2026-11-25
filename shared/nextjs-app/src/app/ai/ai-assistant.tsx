@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useI18n } from "@/lib/i18n";
+import { useDeploymentMode } from "@/components/deployment-mode-provider";
 
 interface Message {
   role: "user" | "assistant";
@@ -33,6 +34,9 @@ const PRESETS_EN = [
   "Review container resource usage and suggest optimizations",
   "Forecast monthly costs and recommend cost reduction strategies",
 ];
+
+// Index of the container-resource preset in both lists: DevEnv-only (no instances in governance mode).
+const CONTAINER_PRESET_INDEX = 4;
 
 // Markdown renderer using react-markdown + remark-gfm
 function MarkdownText({ text }: { text: string }) {
@@ -102,7 +106,9 @@ export default function AIAssistant() {
   const recognitionRef = useRef<any>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const presets = locale === "ko" ? PRESETS_KO : PRESETS_EN;
+  const devenv = useDeploymentMode() === "devenv";
+  const allPresets = locale === "ko" ? PRESETS_KO : PRESETS_EN;
+  const presets = devenv ? allPresets : allPresets.filter((_, i) => i !== CONTAINER_PRESET_INDEX);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -276,13 +282,13 @@ export default function AIAssistant() {
           </div>
           <div>
             <h1 className="text-lg font-bold text-white">AI Assistant</h1>
-            <p className="text-[10px] text-gray-500">Powered by Claude Sonnet 4.6 on Bedrock · {locale === "ko" ? "음성 지원" : "Voice enabled"}</p>
+            <p className="text-[10px] text-gray-500">Powered by Claude Sonnet 5 on Bedrock · {locale === "ko" ? "음성 지원" : "Voice enabled"}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-medium rounded-full bg-cyan-500/10 text-cyan-400">
             <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-            Sonnet 4.6
+            Sonnet 5
           </span>
           {history.length > 0 && (
             <button onClick={() => setShowHistory(!showHistory)} className="px-2 py-1 text-[10px] text-gray-500 hover:text-gray-300 hover:bg-gray-800 rounded transition-colors">

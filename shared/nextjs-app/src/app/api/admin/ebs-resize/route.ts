@@ -5,19 +5,19 @@ import { getCognitoUser } from "@/lib/aws-clients";
 import {
   DynamoDBClient,
   ScanCommand,
-  QueryCommand,
   GetItemCommand,
   UpdateItemCommand,
 } from "@aws-sdk/client-dynamodb";
-import { LambdaClient, InvokeCommand } from "@aws-sdk/client-lambda";
+import { EC2Client, ModifyVolumeCommand } from "@aws-sdk/client-ec2";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
+import { getDataVolumeId } from "@/lib/ec2-clients";
+import { resizeTargetVolumeId } from "@/lib/data-volume";
 
 const region = process.env.AWS_REGION ?? "ap-northeast-2";
 const USER_VOLUMES_TABLE = process.env.USER_VOLUMES_TABLE ?? "cc-user-volumes";
-const EBS_LIFECYCLE_LAMBDA = process.env.EBS_LIFECYCLE_LAMBDA ?? "cc-on-bedrock-ebs-lifecycle";
 
 const dynamodb = new DynamoDBClient({ region });
-const lambda = new LambdaClient({ region });
+const ec2 = new EC2Client({ region });
 
 interface PendingResizeRequest {
   userId: string;
@@ -46,10 +46,9 @@ export async function GET(req: NextRequest) {
 
   try {
     const result = await dynamodb.send(
-      new QueryCommand({
+      new ScanCommand({
         TableName: USER_VOLUMES_TABLE,
-        IndexName: "resizeStatus-index",
-        KeyConditionExpression: "resizeStatus = :status",
+        FilterExpression: "resizeStatus = :status",
         ExpressionAttributeValues: {
           ":status": { S: statusFilter },
         },
@@ -160,33 +159,70 @@ export async function POST(req: NextRequest) {
       })
     );
 
-    // If approved, invoke EBS lifecycle Lambda to perform the resize
-    if (approved && item.volumeId) {
-      try {
-        const payload = {
-          action: "modify-volume",
-          userId,
-          volumeId: item.volumeId,
-          targetSizeGb: item.requestedSizeGb,
-        };
+    // ADR-032: resize the persistent DATA volume ONLY, never the OS root. A not-yet-migrated
+    // instance resolves to null → the resize is deferred (the user must be migrated first)
+    // rather than silently growing the root disk.
+    let targetVolumeId: string | null = null;
+    try {
+      const dataVolumeId = await getDataVolumeId(userId);
+      targetVolumeId = resizeTargetVolumeId(dataVolumeId);
+    } catch (resolveErr) {
+      // fail-closed (duplicate data volumes) — refuse to guess a resize target.
+      console.error("[admin/ebs-resize] data-volume resolve failed:", resolveErr);
+      return NextResponse.json(
+        { success: false, error: "Could not resolve a unique data volume to resize" },
+        { status: 409 }
+      );
+    }
 
-        await lambda.send(
-          new InvokeCommand({
-            FunctionName: EBS_LIFECYCLE_LAMBDA,
-            InvocationType: "Event", // Async invocation
-            Payload: Buffer.from(JSON.stringify(payload)),
+    // If approved, call ec2:ModifyVolume directly to resize
+    if (approved && targetVolumeId) {
+      try {
+        await ec2.send(
+          new ModifyVolumeCommand({
+            VolumeId: targetVolumeId,
+            Size: item.requestedSizeGb,
           })
         );
-
-        console.log(`[admin/ebs-resize] Invoked EBS lifecycle Lambda for ${userId}`);
-      } catch (lambdaErr) {
-        console.error("[admin/ebs-resize] Lambda invoke failed:", lambdaErr);
-        // Don't fail the request - the resize was approved, Lambda execution is separate
+        console.log(`[admin/ebs-resize] ModifyVolume ${targetVolumeId} → ${item.requestedSizeGb}GB for ${userId}`);
+      } catch (ec2Err) {
+        console.error("[admin/ebs-resize] ModifyVolume failed:", ec2Err);
+        // Rollback DDB status to resize_pending so admin can retry
+        await dynamodb.send(new UpdateItemCommand({
+          TableName: USER_VOLUMES_TABLE,
+          Key: { userId: { S: userId } },
+          UpdateExpression: "SET resizeStatus = :status",
+          ExpressionAttributeValues: { ":status": { S: "resize_pending" } },
+        })).catch(() => {});
+        return NextResponse.json(
+          { success: false, error: `Volume resize failed: ${ec2Err instanceof Error ? ec2Err.message : "Unknown error"}` },
+          { status: 500 }
+        );
       }
-    } else if (approved && !item.volumeId) {
-      // Mark as approved but note that volume doesn't exist yet
-      // The resize will happen when the user's container is next started
-      console.log(`[admin/ebs-resize] Approved resize for ${userId} (no volume yet)`);
+    } else if (approved && !targetVolumeId) {
+      // No data volume yet (pre-migration). Do NOT report this as an applied resize — keep the
+      // request actionable by parking it in `resize_deferred` so it is re-applied after the
+      // user is migrated, instead of silently marking it approved-and-done (codex P4 round 2).
+      await dynamodb.send(new UpdateItemCommand({
+        TableName: USER_VOLUMES_TABLE,
+        Key: { user_id: { S: userId } },
+        UpdateExpression: "SET resizeStatus = :status",
+        ExpressionAttributeValues: { ":status": { S: "resize_deferred" } },
+      })).catch(() => {});
+      console.log(`[admin/ebs-resize] resize for ${userId} DEFERRED — no data volume yet; migrate the user first`);
+      return NextResponse.json({
+        success: true,
+        deferred: true,
+        data: {
+          userId,
+          status: "resize_deferred",
+          requestedSizeGb: item.requestedSizeGb,
+          approvedBy: session.user.email,
+          updatedAt: now,
+          volumeResizeTriggered: false,
+          message: "No persistent data volume yet — resize will apply after the user is migrated (ADR-032).",
+        },
+      });
     }
 
     return NextResponse.json({
@@ -197,7 +233,7 @@ export async function POST(req: NextRequest) {
         requestedSizeGb: item.requestedSizeGb,
         approvedBy: session.user.email,
         updatedAt: now,
-        volumeResizeTriggered: approved && !!item.volumeId,
+        volumeResizeTriggered: approved && !!targetVolumeId,
       },
     });
   } catch (err) {

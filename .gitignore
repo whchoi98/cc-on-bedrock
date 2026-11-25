@@ -2,6 +2,7 @@
 node_modules/
 .next/
 dist/
+tsconfig.tsbuildinfo
 
 # Python
 __pycache__/
@@ -10,12 +11,19 @@ __pycache__/
 
 # CDK
 cdk/cdk.out/
+cdk/cdk.out.*/
+cdk/cdk.context.json
 cdk/node_modules/
 
 # Terraform
+terraform/terraform.tfvars
 terraform/.terraform/
+terraform/**/.terraform/
 terraform/*.tfstate*
+terraform/*.tfstate.*
 terraform/.terraform.lock.hcl
+terraform/modules/*/.build/
+terraform/**/.build/
 
 # IDE
 .vscode/
@@ -27,8 +35,43 @@ Thumbs.db
 
 # Secrets
 *.env
+.env
+.env.*
+!.env.example
 *.pem
 *.key
 
+# OMC
+.omc/
+
+# Playwright MCP
+.playwright-mcp/
+
 # Docker
 docker/devenv/scripts/__pycache__/
+
+# Temporary files
+*.skill
+mockup-*.png
+mockup-*.html
+signin-page.png
+Screenshot*.png
+
+# Superpowers plans (session-specific)
+docs/superpowers/plans/
+docs-*.png
+*.mov
+docusaurus-*.png
+
+# Claude Code local (personal, per-repo)
+.claude/co-agent.local.json
+.claude/worktrees/
+
+# co-agent consensus session state (local only)
+.claude/co-agent-consensus/
+
+# AI tooling local state (per-repo, personal)
+.headroom/
+.serena/
+.codex-log/
+**/.codex-log/

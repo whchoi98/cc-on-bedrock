@@ -1,72 +1,20 @@
 ###############################################################################
-# ECS DevEnv Module - Cluster, Task Definitions, EFS, NLB+Nginx, CloudFront, DLP SGs
-# Equivalent to cdk/lib/04-ecs-devenv-stack.ts
+# Shared Nginx Router Module
+#
+# Canonical EC2 path:
+#   CloudFront -> NLB -> nginx on ECS Fargate -> per-user EC2 DevEnv
+#
+# This module owns only the shared routing plane. Per-user compute, EBS GP3,
+# instance profiles, and DLP security groups live in modules/ec2-devenv.
 ###############################################################################
 
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
-# ---- IAM: ECS Task Role (created here to match CDK pattern) -----------------
-data "aws_iam_policy_document" "ecs_tasks_assume" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["ecs-tasks.amazonaws.com"]
-    }
-  }
-}
 
-resource "aws_iam_role" "ecs_task" {
-  name               = "cc-on-bedrock-ecs-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
-}
-
-resource "aws_iam_role_policy" "ecs_task_bedrock" {
-  name = "bedrock-invoke"
-  role = aws_iam_role.ecs_task.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-      Resource = "*"
-    }]
-  })
-}
-
-# ---- IAM: ECS Task Execution Role -------------------------------------------
-resource "aws_iam_role" "ecs_task_execution" {
-  name               = "cc-on-bedrock-ecs-task-execution"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
-}
-
-resource "aws_iam_role_policy_attachment" "ecs_exec_policy" {
-  role       = aws_iam_role.ecs_task_execution.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
-}
-
-resource "aws_iam_role_policy_attachment" "ecs_exec_ecr" {
-  role       = aws_iam_role.ecs_task_execution.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
-}
-
-resource "aws_iam_role_policy" "ecs_exec_secrets" {
-  name = "secrets-access"
-  role = aws_iam_role.ecs_task_execution.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue"]
-      Resource = "arn:aws:secretsmanager:*:${data.aws_caller_identity.current.account_id}:secret:cc-on-bedrock/*"
-    }]
-  })
-}
-
-# ---- ECR Repository ----------------------------------------------------------
-resource "aws_ecr_repository" "devenv" {
-  name                 = "cc-on-bedrock/devenv"
+# ---- ECR Repository: shared Nginx router image ------------------------------
+resource "aws_ecr_repository" "nginx" {
+  name                 = "cc-on-bedrock/nginx"
   image_tag_mutability = "MUTABLE"
 
   image_scanning_configuration {
@@ -77,125 +25,165 @@ resource "aws_ecr_repository" "devenv" {
     encryption_type = "KMS"
     kms_key         = var.kms_key_arn
   }
+
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [encryption_configuration]
+  }
 }
 
-# ---- EFS File System ---------------------------------------------------------
-resource "aws_efs_file_system" "this" {
-  encrypted  = true
-  kms_key_id = var.kms_key_arn
-
-  performance_mode = "generalPurpose"
-  throughput_mode  = "bursting"
-
-  lifecycle_policy {
-    transition_to_ia = "AFTER_30_DAYS"
-  }
-
-  tags = { Name = "cc-on-bedrock-devenv" }
+# ---- S3 Bucket for generated nginx.conf -------------------------------------
+resource "aws_s3_bucket" "user_data" {
+  bucket = "cc-on-bedrock-user-data-${data.aws_caller_identity.current.account_id}"
+  tags   = { Name = "cc-on-bedrock-user-data" }
 }
 
-resource "aws_efs_mount_target" "isolated_a" {
-  file_system_id  = aws_efs_file_system.this.id
-  subnet_id       = var.isolated_subnet_ids[0]
-  security_groups = [aws_security_group.efs.id]
+resource "aws_s3_bucket_versioning" "user_data" {
+  bucket = aws_s3_bucket.user_data.id
+  versioning_configuration { status = "Enabled" }
 }
 
-resource "aws_efs_mount_target" "isolated_c" {
-  file_system_id  = aws_efs_file_system.this.id
-  subnet_id       = var.isolated_subnet_ids[1]
-  security_groups = [aws_security_group.efs.id]
+resource "aws_s3_bucket_server_side_encryption_configuration" "user_data" {
+  bucket = aws_s3_bucket.user_data.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = var.kms_key_arn
+    }
+  }
 }
 
-# ---- DLP Security Groups ----------------------------------------------------
-resource "aws_security_group" "dlp_open" {
-  name_prefix = "cc-devenv-open-"
-  description = "DLP: Open - all outbound"
-  vpc_id      = var.vpc_id
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+resource "aws_s3_bucket_lifecycle_configuration" "user_data" {
+  bucket = aws_s3_bucket.user_data.id
+  rule {
+    id     = "nginx-config-history"
+    status = "Enabled"
+    filter { prefix = "" }
+    noncurrent_version_expiration { noncurrent_days = 30 }
   }
-
-  tags = { Name = "cc-devenv-sg-open" }
 }
 
-resource "aws_security_group" "dlp_restricted" {
-  name_prefix = "cc-devenv-restricted-"
-  description = "DLP: Restricted - whitelist outbound"
-  vpc_id      = var.vpc_id
+# ---- Routing table: subdomain -> EC2 private IP + custom routes -------------
+resource "aws_dynamodb_table" "routing" {
+  name             = "cc-routing-table"
+  billing_mode     = "PAY_PER_REQUEST"
+  hash_key         = "subdomain"
+  stream_enabled   = true
+  stream_view_type = "NEW_AND_OLD_IMAGES"
 
-  egress {
-    description = "Allow VPC internal"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = [var.vpc_cidr]
+  attribute {
+    name = "subdomain"
+    type = "S"
   }
 
-  egress {
-    description = "Allow HTTPS for whitelisted domains"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
+  point_in_time_recovery { enabled = true }
 
-  tags = { Name = "cc-devenv-sg-restricted" }
+  tags = { Name = "cc-routing-table" }
 }
 
-resource "aws_security_group" "dlp_locked" {
-  name_prefix = "cc-devenv-locked-"
-  description = "DLP: Locked - VPC only"
-  vpc_id      = var.vpc_id
-
-  egress {
-    description = "Allow VPC internal only"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = [var.vpc_cidr]
-  }
-
-  tags = { Name = "cc-devenv-sg-locked" }
+# ---- Nginx config generator Lambda ------------------------------------------
+data "archive_file" "nginx_config_gen" {
+  type        = "zip"
+  source_file = "${var.lambda_src_dir}/nginx-config-gen.py"
+  output_path = "${path.module}/.build/nginx-config-gen.zip"
 }
 
-# ---- EFS Security Group (allow from all DLP SGs) ----------------------------
-resource "aws_security_group" "efs" {
-  name_prefix = "cc-devenv-efs-"
-  description = "Allow NFS from devenv DLP SGs"
-  vpc_id      = var.vpc_id
-
-  ingress {
-    description     = "Allow EFS from devenv (open)"
-    from_port       = 2049
-    to_port         = 2049
-    protocol        = "tcp"
-    security_groups = [aws_security_group.dlp_open.id]
+data "aws_iam_policy_document" "lambda_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
   }
-
-  ingress {
-    description     = "Allow EFS from devenv (restricted)"
-    from_port       = 2049
-    to_port         = 2049
-    protocol        = "tcp"
-    security_groups = [aws_security_group.dlp_restricted.id]
-  }
-
-  ingress {
-    description     = "Allow EFS from devenv (locked)"
-    from_port       = 2049
-    to_port         = 2049
-    protocol        = "tcp"
-    security_groups = [aws_security_group.dlp_locked.id]
-  }
-
-  tags = { Name = "cc-devenv-efs-sg" }
 }
 
-# ---- ECS Cluster -------------------------------------------------------------
+resource "aws_iam_role" "nginx_config_gen" {
+  name               = "cc-on-bedrock-nginx-config-gen-role"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "nginx_config_gen_basic" {
+  role       = aws_iam_role.nginx_config_gen.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+data "aws_iam_policy_document" "nginx_config_gen" {
+  statement {
+    sid       = "RoutingTableRead"
+    actions   = ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:Query", "dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+    resources = [aws_dynamodb_table.routing.arn, aws_dynamodb_table.routing.stream_arn]
+  }
+
+  statement {
+    sid       = "InstanceRouteStatusWrite"
+    actions   = ["dynamodb:UpdateItem"]
+    resources = ["arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/cc-user-instances"]
+  }
+
+  statement {
+    sid     = "ConfigBucketWrite"
+    actions = ["s3:PutObject", "s3:GetObject", "s3:ListBucket"]
+    resources = [
+      aws_s3_bucket.user_data.arn,
+      "${aws_s3_bucket.user_data.arn}/*",
+    ]
+  }
+
+  statement {
+    sid       = "KmsForConfigBucket"
+    actions   = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+    resources = [var.kms_key_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "nginx_config_gen" {
+  role   = aws_iam_role.nginx_config_gen.id
+  name   = "nginx-config-gen"
+  policy = data.aws_iam_policy_document.nginx_config_gen.json
+}
+
+resource "aws_cloudwatch_log_group" "nginx_config_gen" {
+  name              = "/aws/lambda/cc-on-bedrock-nginx-config-gen"
+  retention_in_days = 30
+}
+
+resource "aws_lambda_function" "nginx_config_gen" {
+  function_name    = "cc-on-bedrock-nginx-config-gen"
+  role             = aws_iam_role.nginx_config_gen.arn
+  runtime          = "python3.12"
+  handler          = "nginx-config-gen.handler"
+  filename         = data.archive_file.nginx_config_gen.output_path
+  source_code_hash = data.archive_file.nginx_config_gen.output_base64sha256
+  timeout          = 30
+  memory_size      = 256
+
+  environment {
+    variables = {
+      ROUTING_TABLE     = aws_dynamodb_table.routing.name
+      CONFIG_BUCKET     = aws_s3_bucket.user_data.id
+      CONFIG_KEY        = "nginx/nginx.conf"
+      DEV_DOMAIN        = "${var.dev_subdomain}.${var.domain_name}"
+      REGION            = data.aws_region.current.name
+      CLOUDFRONT_SECRET = var.cloudfront_secret_value
+      VPC_CIDR          = var.vpc_cidr
+      INSTANCE_TABLE    = "cc-user-instances"
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.nginx_config_gen]
+}
+
+resource "aws_lambda_event_source_mapping" "routing_to_nginx_config" {
+  event_source_arn  = aws_dynamodb_table.routing.stream_arn
+  function_name     = aws_lambda_function.nginx_config_gen.arn
+  starting_position = "TRIM_HORIZON"
+  batch_size        = 10
+
+  maximum_retry_attempts = 3
+}
+
+# ---- ECS cluster and Nginx Fargate service ----------------------------------
 resource "aws_ecs_cluster" "this" {
   name = "cc-on-bedrock-devenv"
 
@@ -205,264 +193,122 @@ resource "aws_ecs_cluster" "this" {
   }
 }
 
-# ---- ECS Capacity Provider (m7g.4xlarge ASG) ---------------------------------
-data "aws_ssm_parameter" "ecs_arm64_ami" {
-  name = "/aws/service/ecs/optimized-ami/amazon-linux-2023/arm64/recommended/image_id"
-}
-
-resource "aws_launch_template" "ecs_capacity" {
-  name_prefix   = "cc-devenv-ecs-"
-  image_id      = data.aws_ssm_parameter.ecs_arm64_ami.value
-  instance_type = var.ecs_host_instance_type
-
-  user_data = base64encode(<<-USERDATA
-#!/bin/bash
-echo "ECS_CLUSTER=${aws_ecs_cluster.this.name}" >> /etc/ecs/ecs.config
-USERDATA
-  )
-
-  tag_specifications {
-    resource_type = "instance"
-    tags          = { Name = "cc-devenv-ecs-host" }
-  }
-}
-
-resource "aws_autoscaling_group" "ecs_capacity" {
-  name                = "cc-devenv-ecs-capacity"
-  min_size            = 0
-  max_size            = 15
-  desired_capacity    = 0
-  vpc_zone_identifier = var.private_subnet_ids
-
-  protect_from_scale_in = false
-
-  launch_template {
-    id      = aws_launch_template.ecs_capacity.id
-    version = "$Latest"
-  }
-
-  tag {
-    key                 = "Name"
-    value               = "cc-devenv-ecs-host"
-    propagate_at_launch = true
-  }
-
-  tag {
-    key                 = "AmazonECSManaged"
-    value               = "true"
-    propagate_at_launch = true
-  }
-}
-
-resource "aws_ecs_capacity_provider" "this" {
-  name = "cc-devenv-capacity-provider"
-
-  auto_scaling_group_provider {
-    auto_scaling_group_arn         = aws_autoscaling_group.ecs_capacity.arn
-    managed_termination_protection = "DISABLED"
-
-    managed_scaling {
-      status                    = "ENABLED"
-      target_capacity           = 80
-      minimum_scaling_step_size = 1
-      maximum_scaling_step_size = 10
+data "aws_iam_policy_document" "ecs_tasks_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
     }
   }
 }
 
-resource "aws_ecs_cluster_capacity_providers" "this" {
-  cluster_name       = aws_ecs_cluster.this.name
-  capacity_providers = [aws_ecs_capacity_provider.this.name]
+resource "aws_iam_role" "nginx_task" {
+  name               = "cc-on-bedrock-nginx-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
-# ---- CloudWatch Log Group ----------------------------------------------------
-resource "aws_cloudwatch_log_group" "devenv" {
-  name              = "/cc-on-bedrock/ecs/devenv"
-  retention_in_days = 30
+resource "aws_iam_role" "nginx_task_execution" {
+  name               = "cc-on-bedrock-nginx-task-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
-# ---- ECS Task Definitions (6 variants: 2 OS x 3 tiers) ----------------------
-locals {
-  tiers = {
-    light    = { cpu = 1024, memory = 4096 }
-    standard = { cpu = 2048, memory = 8192 }
-    power    = { cpu = 4096, memory = 12288 }
-  }
-  os_variants = ["ubuntu", "al2023"]
-  task_combos = flatten([
-    for os in local.os_variants : [
-      for tier_name, tier in local.tiers : {
-        key    = "${os}-${tier_name}"
-        os     = os
-        tier   = tier_name
-        cpu    = tier.cpu
-        memory = tier.memory
-      }
+resource "aws_iam_role_policy_attachment" "nginx_exec_policy" {
+  role       = aws_iam_role.nginx_task_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role_policy_attachment" "nginx_exec_ecr" {
+  role       = aws_iam_role.nginx_task_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
+}
+
+data "aws_iam_policy_document" "nginx_task" {
+  statement {
+    sid     = "ConfigBucketRead"
+    actions = ["s3:GetObject", "s3:ListBucket"]
+    resources = [
+      aws_s3_bucket.user_data.arn,
+      "${aws_s3_bucket.user_data.arn}/*",
     ]
-  ])
+  }
+  statement {
+    sid       = "KmsDecrypt"
+    actions   = ["kms:Decrypt", "kms:DescribeKey"]
+    resources = [var.kms_key_arn]
+  }
 }
 
-resource "aws_ecs_task_definition" "devenv" {
-  for_each = { for tc in local.task_combos : tc.key => tc }
+resource "aws_iam_role_policy" "nginx_task" {
+  role   = aws_iam_role.nginx_task.id
+  name   = "nginx-config-read"
+  policy = data.aws_iam_policy_document.nginx_task.json
+}
 
-  family       = "devenv-${each.key}"
-  network_mode = "awsvpc"
+resource "aws_cloudwatch_log_group" "nginx" {
+  name              = "/cc-on-bedrock/ecs/nginx"
+  retention_in_days = 14
+}
 
-  task_role_arn      = aws_iam_role.ecs_task.arn
-  execution_role_arn = aws_iam_role.ecs_task_execution.arn
+resource "aws_ecs_task_definition" "nginx" {
+  family                   = "cc-nginx-proxy"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "256"
+  memory                   = "512"
+  task_role_arn            = aws_iam_role.nginx_task.arn
+  execution_role_arn       = aws_iam_role.nginx_task_execution.arn
+
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
 
   container_definitions = jsonencode([{
-    name      = "devenv"
-    image     = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${data.aws_region.current.name}.amazonaws.com/cc-on-bedrock/devenv:${each.value.os}-latest"
-    cpu       = each.value.cpu
-    memory    = each.value.memory
+    name      = "nginx"
+    image     = "${aws_ecr_repository.nginx.repository_url}:latest"
     essential = true
 
-    portMappings = [{ containerPort = 8080 }]
+    portMappings = [{ containerPort = 80, protocol = "tcp" }]
 
     environment = [
-      { name = "AWS_DEFAULT_REGION", value = "ap-northeast-2" },
-      { name = "SECURITY_POLICY", value = "open" },
+      { name = "CONFIG_BUCKET", value = aws_s3_bucket.user_data.id },
+      { name = "CONFIG_KEY", value = "nginx/nginx.conf" },
+      { name = "RELOAD_INTERVAL", value = "5" },
+      { name = "AWS_DEFAULT_REGION", value = data.aws_region.current.name },
+      { name = "AWS_REGION", value = data.aws_region.current.name },
     ]
 
     logConfiguration = {
       logDriver = "awslogs"
       options = {
-        "awslogs-group"         = aws_cloudwatch_log_group.devenv.name
+        "awslogs-group"         = aws_cloudwatch_log_group.nginx.name
         "awslogs-region"        = data.aws_region.current.name
-        "awslogs-stream-prefix" = "${each.value.os}-${each.value.tier}"
+        "awslogs-stream-prefix" = "nginx"
       }
     }
 
-    mountPoints = [{
-      sourceVolume  = "efs-workspace"
-      containerPath = "/home/coder"
-      readOnly      = false
-    }]
+    healthCheck = {
+      command     = ["CMD-SHELL", "curl -f http://localhost:80/health || exit 1"]
+      interval    = 15
+      timeout     = 5
+      retries     = 3
+      startPeriod = 10
+    }
   }])
-
-  volume {
-    name = "efs-workspace"
-    efs_volume_configuration {
-      file_system_id     = aws_efs_file_system.this.id
-      transit_encryption = "ENABLED"
-    }
-  }
-
-  tags = { Name = "devenv-${each.key}" }
 }
 
-# ════════════════════════════════════════════════════════════════════════════
-# NLB + Nginx Routing (replaces ALB — unlimited users, L4+L7)
-# Flow: CloudFront → NLB → Nginx → ECS Containers
-# ════════════════════════════════════════════════════════════════════════════
-
-# ---- DynamoDB Routing Table --------------------------------------------------
-resource "aws_dynamodb_table" "routing" {
-  name         = "cc-routing-table"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "subdomain"
-
-  attribute {
-    name = "subdomain"
-    type = "S"
-  }
-
-  stream_enabled   = true
-  stream_view_type = "NEW_AND_OLD_IMAGES"
-
-  tags = { Name = "cc-routing-table" }
-}
-
-# ---- S3 Bucket for Nginx Config ---------------------------------------------
-resource "aws_s3_bucket" "nginx_config" {
-  bucket        = "cc-on-bedrock-nginx-config-${data.aws_caller_identity.current.account_id}"
-  force_destroy = true
-  tags          = { Name = "cc-nginx-config" }
-}
-
-resource "aws_s3_bucket_server_side_encryption_configuration" "nginx_config" {
-  bucket = aws_s3_bucket.nginx_config.id
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
-}
-
-# ---- Nginx Config Generator Lambda ------------------------------------------
-data "archive_file" "nginx_config_gen" {
-  type        = "zip"
-  source_file = "${path.module}/../../cdk/lib/lambda/nginx-config-gen.py"
-  output_path = "${path.module}/.build/nginx-config-gen.zip"
-}
-
-resource "aws_iam_role" "nginx_config_gen" {
-  name = "cc-nginx-config-gen"
-  assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "nginx_config_gen_basic" {
-  role       = aws_iam_role.nginx_config_gen.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
-}
-
-resource "aws_iam_role_policy" "nginx_config_gen" {
-  name = "dynamodb-s3-access"
-  role = aws_iam_role.nginx_config_gen.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      { Effect = "Allow", Action = ["dynamodb:Scan", "dynamodb:GetItem", "dynamodb:Query"], Resource = aws_dynamodb_table.routing.arn },
-      { Effect = "Allow", Action = ["s3:PutObject"], Resource = "${aws_s3_bucket.nginx_config.arn}/*" },
-    ]
-  })
-}
-
-resource "aws_lambda_function" "nginx_config_gen" {
-  function_name    = "cc-nginx-config-gen"
-  handler          = "nginx-config-gen.handler"
-  runtime          = "python3.12"
-  role             = aws_iam_role.nginx_config_gen.arn
-  filename         = data.archive_file.nginx_config_gen.output_path
-  source_code_hash = data.archive_file.nginx_config_gen.output_base64sha256
-  timeout          = 30
-  memory_size      = 256
-
-  environment {
-    variables = {
-      ROUTING_TABLE     = aws_dynamodb_table.routing.table_name
-      CONFIG_BUCKET     = aws_s3_bucket.nginx_config.id
-      CONFIG_KEY        = "nginx/nginx.conf"
-      DEV_DOMAIN        = "${var.dev_subdomain}.${var.domain_name}"
-      CLOUDFRONT_SECRET = var.cloudfront_secret_value
-    }
-  }
-}
-
-resource "aws_lambda_event_source_mapping" "routing_stream" {
-  event_source_arn       = aws_dynamodb_table.routing.stream_arn
-  function_name          = aws_lambda_function.nginx_config_gen.arn
-  starting_position      = "TRIM_HORIZON"
-  batch_size             = 10
-  maximum_retry_attempts = 3
-}
-
-# ---- Nginx Security Group ---------------------------------------------------
 resource "aws_security_group" "nginx" {
   name_prefix = "cc-nginx-"
-  description = "Nginx router SG"
+  description = "Shared Nginx reverse proxy"
   vpc_id      = var.vpc_id
 
   ingress {
-    description = "Allow NLB traffic (Nginx validates X-Custom-Secret)"
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    description     = "NLB to Nginx"
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    security_groups = [aws_security_group.nlb.id]
   }
 
   egress {
@@ -475,77 +321,75 @@ resource "aws_security_group" "nginx" {
   tags = { Name = "cc-nginx-sg" }
 }
 
-# Allow Nginx → DevEnv containers on port 8080
-resource "aws_security_group_rule" "devenv_from_nginx_open" {
-  type                     = "ingress"
-  from_port                = 8080
-  to_port                  = 8080
-  protocol                 = "tcp"
-  source_security_group_id = aws_security_group.nginx.id
-  security_group_id        = aws_security_group.dlp_open.id
-  description              = "Allow from Nginx router"
+resource "aws_security_group" "nlb" {
+  name_prefix = "cc-devenv-nlb-"
+  description = "NLB SG for CloudFront origin traffic"
+  vpc_id      = var.vpc_id
+
+  # Ingress: only the CloudFront VPC-origin service SG (aws_vpc_security_group_ingress_rule.nlb_from_cloudfront).
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = { Name = "cc-devenv-nlb-sg" }
 }
 
-resource "aws_security_group_rule" "devenv_from_nginx_restricted" {
-  type                     = "ingress"
-  from_port                = 8080
-  to_port                  = 8080
-  protocol                 = "tcp"
-  source_security_group_id = aws_security_group.nginx.id
-  security_group_id        = aws_security_group.dlp_restricted.id
-  description              = "Allow from Nginx router"
+# Internal only: CloudFront reaches it through a VPC origin, never the internet.
+resource "aws_lb" "nlb" {
+  name               = "cc-devenv-nlb"
+  internal           = true
+  load_balancer_type = "network"
+  security_groups    = [aws_security_group.nlb.id]
+  subnets            = var.private_subnet_ids
+
+  enable_cross_zone_load_balancing = true
+
+  tags = { Name = "cc-devenv-nlb" }
 }
 
-resource "aws_security_group_rule" "devenv_from_nginx_locked" {
-  type                     = "ingress"
-  from_port                = 8080
-  to_port                  = 8080
-  protocol                 = "tcp"
-  source_security_group_id = aws_security_group.nginx.id
-  security_group_id        = aws_security_group.dlp_locked.id
-  description              = "Allow from Nginx router"
+resource "aws_lb_target_group" "nginx" {
+  name        = "cc-nginx-targets"
+  port        = 80
+  protocol    = "TCP"
+  target_type = "ip"
+  vpc_id      = var.vpc_id
+
+  health_check {
+    enabled             = true
+    protocol            = "HTTP"
+    path                = "/health"
+    port                = "traffic-port"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 15
+  }
 }
 
-# ---- Nginx ECS Task Definition -----------------------------------------------
-resource "aws_ecs_task_definition" "nginx" {
-  family             = "cc-nginx-router"
-  network_mode       = "awsvpc"
-  execution_role_arn = aws_iam_role.ecs_task_execution.arn
+resource "aws_lb_listener" "nlb" {
+  load_balancer_arn = aws_lb.nlb.arn
+  port              = 80
+  protocol          = "TCP"
 
-  container_definitions = jsonencode([{
-    name      = "nginx"
-    image     = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${data.aws_region.current.name}.amazonaws.com/cc-on-bedrock/nginx:latest"
-    cpu       = 512
-    memory    = 1024
-    essential = true
-
-    portMappings = [{ containerPort = 80 }]
-
-    environment = [
-      { name = "CONFIG_BUCKET", value = aws_s3_bucket.nginx_config.id },
-      { name = "CONFIG_KEY", value = "nginx/nginx.conf" },
-      { name = "RELOAD_INTERVAL", value = "5" },
-    ]
-
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        "awslogs-group"         = aws_cloudwatch_log_group.devenv.name
-        "awslogs-region"        = data.aws_region.current.name
-        "awslogs-stream-prefix" = "nginx"
-      }
-    }
-  }])
-
-  tags = { Name = "cc-nginx-router" }
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.nginx.arn
+  }
 }
 
-# ---- Nginx ECS Service -------------------------------------------------------
 resource "aws_ecs_service" "nginx" {
-  name            = "cc-nginx-router"
+  name            = "cc-nginx-proxy"
   cluster         = aws_ecs_cluster.this.id
   task_definition = aws_ecs_task_definition.nginx.arn
   desired_count   = 2
+  launch_type     = "FARGATE"
+
+  enable_execute_command             = true
+  deployment_minimum_healthy_percent = 50
+  deployment_maximum_percent         = 200
 
   network_configuration {
     subnets          = var.private_subnet_ids
@@ -559,65 +403,330 @@ resource "aws_ecs_service" "nginx" {
     container_port   = 80
   }
 
-  deployment_minimum_healthy_percent = 50
-  deployment_maximum_percent         = 200
-
-  depends_on = [aws_lb_listener.nlb_http]
+  depends_on = [aws_lb_listener.nlb]
 }
 
-# ---- NLB (replaces ALB) -----------------------------------------------------
-resource "aws_lb" "nlb" {
-  name               = "cc-devenv-nlb"
-  internal           = false
-  load_balancer_type = "network"
-  subnets            = var.public_subnet_ids
-
-  tags = { Name = "cc-devenv-nlb" }
-}
-
-resource "aws_lb_target_group" "nginx" {
-  name        = "cc-nginx-tg"
-  port        = 80
-  protocol    = "TCP"
+# ---- OTEL Collector for EC2 code activity metrics ---------------------------
+resource "aws_security_group" "otel_collector" {
+  name_prefix = "cc-otel-collector-"
+  description = "Internal OTEL Collector endpoint"
   vpc_id      = var.vpc_id
-  target_type = "ip"
 
-  health_check {
-    protocol            = "HTTP"
-    path                = "/health"
-    interval            = 30
-    healthy_threshold   = 2
-    unhealthy_threshold = 3
+  ingress {
+    description     = "OTLP HTTP from the collector NLB"
+    from_port       = 4318
+    to_port         = 4318
+    protocol        = "tcp"
+    security_groups = [aws_security_group.otel_collector_nlb.id]
   }
 
-  tags = { Name = "cc-nginx-tg" }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = { Name = "cc-otel-collector-sg" }
 }
 
-resource "aws_lb_listener" "nlb_http" {
-  load_balancer_arn = aws_lb.nlb.arn
-  port              = 80
+# The collector NLB's own SG. Ingress comes only from DevEnv SGs, added in the root
+# module as standalone rules (no inline ingress here, so the two never fight).
+data "aws_subnet" "collector" {
+  for_each = toset(var.private_subnet_ids)
+  id       = each.value
+}
+
+resource "aws_security_group" "otel_collector_nlb" {
+  name_prefix = "cc-otel-collector-nlb-"
+  description = "OTEL collector NLB - DevEnv OTLP HTTP only"
+  vpc_id      = var.vpc_id
+
+  egress {
+    description = "To collector tasks (private subnets)"
+    from_port   = 4318
+    to_port     = 4318
+    protocol    = "tcp"
+    cidr_blocks = [for s in data.aws_subnet.collector : s.cidr_block]
+  }
+
+  tags = { Name = "cc-otel-collector-nlb-sg" }
+}
+
+resource "aws_cloudwatch_log_group" "otel_collector" {
+  name              = "/cc-on-bedrock/otel/collector"
+  retention_in_days = 30
+}
+
+resource "aws_cloudwatch_log_group" "otel_code_metrics" {
+  name              = "/cc-on-bedrock/otel/code-metrics"
+  retention_in_days = 90
+}
+
+resource "aws_iam_role" "otel_task" {
+  name               = "cc-on-bedrock-otel-collector-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+data "aws_iam_policy_document" "otel_task" {
+  statement {
+    sid       = "CloudWatchEmf"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams", "cloudwatch:PutMetricData"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "otel_task" {
+  role   = aws_iam_role.otel_task.id
+  name   = "otel-cloudwatch-export"
+  policy = data.aws_iam_policy_document.otel_task.json
+}
+
+locals {
+  otel_collector_config = <<-YAML
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  batch: {}
+exporters:
+  awsemf:
+    namespace: CCOnBedrock/CodeMetrics
+    log_group_name: /cc-on-bedrock/otel/code-metrics
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [awsemf]
+YAML
+}
+
+resource "aws_ecs_task_definition" "otel_collector" {
+  family                   = "cc-otel-collector"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "256"
+  memory                   = "512"
+  task_role_arn            = aws_iam_role.otel_task.arn
+  execution_role_arn       = aws_iam_role.nginx_task_execution.arn
+
+  runtime_platform {
+    cpu_architecture        = "ARM64"
+    operating_system_family = "LINUX"
+  }
+
+  container_definitions = jsonencode([{
+    name      = "otel-collector"
+    image     = "public.ecr.aws/aws-observability/aws-otel-collector:latest"
+    essential = true
+    command   = ["--config=env:OTEL_CONFIG"]
+
+    portMappings = [{ containerPort = 4318, protocol = "tcp" }]
+
+    environment = [
+      { name = "OTEL_CONFIG", value = local.otel_collector_config },
+    ]
+
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        "awslogs-group"         = aws_cloudwatch_log_group.otel_collector.name
+        "awslogs-region"        = data.aws_region.current.name
+        "awslogs-stream-prefix" = "collector"
+      }
+    }
+  }])
+}
+
+resource "aws_lb" "otel_collector" {
+  name               = "cc-otel-collector-nlb"
+  internal           = true
+  load_balancer_type = "network"
+  security_groups    = [aws_security_group.otel_collector_nlb.id]
+  subnets            = var.private_subnet_ids
+
+  enable_cross_zone_load_balancing = true
+
+  tags = { Name = "cc-otel-collector-nlb" }
+}
+
+resource "aws_lb_target_group" "otel_collector" {
+  name        = "cc-otel-collector"
+  port        = 4318
+  protocol    = "TCP"
+  target_type = "ip"
+  vpc_id      = var.vpc_id
+
+  health_check {
+    enabled             = true
+    protocol            = "TCP"
+    port                = "traffic-port"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 30
+  }
+}
+
+resource "aws_lb_listener" "otel_collector" {
+  load_balancer_arn = aws_lb.otel_collector.arn
+  port              = 4318
   protocol          = "TCP"
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.nginx.arn
+    target_group_arn = aws_lb_target_group.otel_collector.arn
   }
 }
 
-# ---- CloudFront Distribution ------------------------------------------------
+resource "aws_ecs_service" "otel_collector" {
+  name            = "cc-otel-collector"
+  cluster         = aws_ecs_cluster.this.id
+  task_definition = aws_ecs_task_definition.otel_collector.arn
+  desired_count   = 1
+  launch_type     = "FARGATE"
+
+  network_configuration {
+    subnets          = var.private_subnet_ids
+    security_groups  = [aws_security_group.otel_collector.id]
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.otel_collector.arn
+    container_name   = "otel-collector"
+    container_port   = 4318
+  }
+
+  depends_on = [aws_lb_listener.otel_collector]
+}
+
+# ---- DevEnv Lambda@Edge Session Validator -----------------------------------
+data "archive_file" "devenv_session_validator" {
+  type        = "zip"
+  output_path = "${path.module}/.build/devenv-session-validator.zip"
+
+  source {
+    filename = "index.js"
+    content = replace(
+      replace(
+        replace(
+          file("${var.lambda_src_dir}/devenv-session-validator/index.js"),
+          "__DEV_DOMAIN__",
+          "${var.dev_subdomain}.${var.domain_name}"
+        ),
+        "__DASHBOARD_URL__",
+        "https://cconbedrock-dashboard.${var.domain_name}"
+      ),
+      "__SSM_REGION__",
+      data.aws_region.current.name
+    )
+  }
+}
+
+data "aws_iam_policy_document" "edge_lambda_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com", "edgelambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "devenv_session_validator" {
+  provider           = aws.us_east_1
+  name               = "cc-on-bedrock-devenv-session-validator-edge"
+  assume_role_policy = data.aws_iam_policy_document.edge_lambda_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "devenv_session_validator_basic" {
+  provider   = aws.us_east_1
+  role       = aws_iam_role.devenv_session_validator.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+data "aws_iam_policy_document" "devenv_session_validator_ssm" {
+  statement {
+    sid       = "ReadNextAuthSecret"
+    actions   = ["ssm:GetParameter"]
+    resources = [var.nextauth_secret_ssm_parameter_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "devenv_session_validator_ssm" {
+  provider = aws.us_east_1
+  role     = aws_iam_role.devenv_session_validator.id
+  name     = "read-nextauth-secret"
+  policy   = data.aws_iam_policy_document.devenv_session_validator_ssm.json
+}
+
+resource "aws_lambda_function" "devenv_session_validator" {
+  provider         = aws.us_east_1
+  function_name    = "cc-on-bedrock-devenv-session-validator"
+  role             = aws_iam_role.devenv_session_validator.arn
+  runtime          = "nodejs20.x"
+  handler          = "index.handler"
+  filename         = data.archive_file.devenv_session_validator.output_path
+  source_code_hash = data.archive_file.devenv_session_validator.output_base64sha256
+  publish          = true
+  timeout          = 5
+  memory_size      = 128
+  description      = "NextAuth session validator for *.${var.dev_subdomain}.${var.domain_name}"
+}
+
+# ---- CloudFront + Route 53 wildcard -----------------------------------------
+# ---- CloudFront VPC origin -> internal NLB ------------------------------------
+resource "aws_cloudfront_vpc_origin" "nlb" {
+  vpc_origin_endpoint_config {
+    name                   = "cc-devenv-nlb"
+    arn                    = aws_lb.nlb.arn
+    http_port              = 80
+    https_port             = 443
+    origin_protocol_policy = "http-only"
+
+    origin_ssl_protocols {
+      items    = ["TLSv1.2"]
+      quantity = 1
+    }
+  }
+
+  depends_on = [aws_lb_listener.nlb]
+
+  tags = { Name = "cc-devenv-vpc-origin" }
+}
+
+# Service-managed SG CloudFront creates with the first VPC origin in the VPC.
+data "aws_security_group" "cloudfront_vpc_origin" {
+  vpc_id = var.vpc_id
+  name   = "CloudFront-VPCOrigins-Service-SG"
+
+  depends_on = [aws_cloudfront_vpc_origin.nlb]
+}
+
+resource "aws_vpc_security_group_ingress_rule" "nlb_from_cloudfront" {
+  security_group_id            = aws_security_group.nlb.id
+  description                  = "CloudFront VPC origin"
+  ip_protocol                  = "tcp"
+  from_port                    = 80
+  to_port                      = 80
+  referenced_security_group_id = data.aws_security_group.cloudfront_vpc_origin.id
+}
+
 resource "aws_cloudfront_distribution" "this" {
-  comment = "CC-on-Bedrock Dev Environment (NLB+Nginx)"
+  comment = "CC-on-Bedrock DevEnv (*.dev domain)"
   enabled = true
+
+  web_acl_id = var.web_acl_arn != "" ? var.web_acl_arn : null
 
   origin {
     domain_name = aws_lb.nlb.dns_name
     origin_id   = "devenv-nlb"
 
-    custom_origin_config {
-      http_port              = 80
-      https_port             = 443
-      origin_protocol_policy = "http-only"
-      origin_ssl_protocols   = ["TLSv1.2"]
+    vpc_origin_config {
+      vpc_origin_id = aws_cloudfront_vpc_origin.nlb.id
     }
 
     custom_header {
@@ -634,6 +743,12 @@ resource "aws_cloudfront_distribution" "this" {
 
     cache_policy_id          = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
     origin_request_policy_id = "216adef6-5c7f-47e4-b989-5492eafa07d3"
+
+    lambda_function_association {
+      event_type   = "viewer-request"
+      lambda_arn   = aws_lambda_function.devenv_session_validator.qualified_arn
+      include_body = false
+    }
   }
 
   restrictions {
@@ -642,14 +757,17 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  aliases = ["*.${var.dev_subdomain}.${var.domain_name}"]
+
   viewer_certificate {
-    cloudfront_default_certificate = true
+    acm_certificate_arn      = var.devenv_certificate_arn
+    ssl_support_method       = "sni-only"
+    minimum_protocol_version = "TLSv1.2_2021"
   }
 
   tags = { Name = "cc-devenv-cloudfront" }
 }
 
-# ---- Route 53 Wildcard Record ------------------------------------------------
 resource "aws_route53_record" "wildcard" {
   zone_id = var.hosted_zone_id
   name    = "*.${var.dev_subdomain}.${var.domain_name}"

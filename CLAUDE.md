@@ -1,97 +1,121 @@
-# Project Context
+# CC-on-Bedrock
 
-## Overview
-CC-on-Bedrock: AWS Bedrock 기반 멀티유저 Claude Code 개발환경 플랫폼.
-CDK(TypeScript), Terraform(HCL), CloudFormation(YAML) 3가지 IaC로 동일 인프라 구현.
+Multi-user Claude Code (and OpenAI Codex CLI) development platform on Amazon Bedrock, with central usage, budget and IAM governance.
 
-## Tech Stack
-- **IaC:** AWS CDK v2 (TypeScript), Terraform >= 1.5, CloudFormation (YAML)
-- **Container:** Docker (Ubuntu 24.04 / Amazon Linux 2023 ARM64)
-- **Frontend:** Next.js 14+ (App Router), Tailwind CSS, Recharts
-- **Auth:** Amazon Cognito + NextAuth.js
-- **Backend Services:** DynamoDB (usage tracking), code-server, Claude Code CLI, Kiro CLI
-- **AWS Services:** ECS (EC2 Mode), ALB, CloudFront, DynamoDB, EventBridge, Lambda, EFS, Route 53, Secrets Manager, KMS
-- **AI Models:** Bedrock Opus 4.6 (`global.anthropic.claude-opus-4-6-v1[1m]`), Sonnet 4.6 (`global.anthropic.claude-sonnet-4-6[1m]`)
-- **Region:** ap-northeast-2 (Seoul)
+## Where current truth lives
 
-## Project Structure
+- `docs/decisions/BASELINE.md` is the current-truth index for decisions (North Star, invariants, gated/deferred items, decision index). Read it before reasoning about architecture.
+- `docs/architecture.md` is the architecture SSOT. Module `CLAUDE.md` files hold module-level detail.
+- `docs/decisions/ADR-*.md` is the decision log. `docs/decisions/archive/` and `docs/history/` are historical; treat them as past design unless the user asks about history. Legacy ADR numbers that still appear in code comments (e.g. "ADR-032", "ADR-034") map to the consolidated ADRs through `docs/history/ADR-MAPPING.md`.
+
+## Deployment profiles
+
+Terraform `deployment_mode` selects one of two profiles (ADR-006 amendment 2026-10-23):
+- **`governance`** (default when `deployment_mode` is unset): admin dashboard (usage, cost, budgets, approvals) plus the local installer (`curl <dashboard>/api/install | bash`). Users run Claude Code / Codex on their own PC; the CLI signs in with Cognito and gets 1h STS credentials for their per-user role and inference profile, renewed through `credential_process`. No Bedrock API key, no EC2.
+- **`devenv`**: everything in `governance` plus per-user ARM64 EC2 DevEnvs (code-server, Claude Code, Kiro, Codex) behind CloudFront (ADR-002/003), the OTEL collector and the EC2 idle/hibernate schedules. Local mode keeps working alongside.
+The deprecated `governance_only` bool overrides `deployment_mode` when set (`true` = governance, `false` = devenv), so older tfvars keep their profile. If neither is set and DevEnv security groups already exist in the VPC, `terraform plan` fails rather than destroying them (`data.aws_security_groups.existing_devenv` in `terraform/main.tf`).
+
+## Stack
+
+- IaC: Terraform >= 1.7 (`removed` blocks; `use_lockfile` needs >= 1.10) is the only IaC (ADR-001). State lives in the S3 backend `cc-on-bedrock-tfstate-{account}`. Lambda sources live in repo-root `lambda/`, and Terraform packages them with `archive_file`.
+- Compute: per-user EC2 DevEnv (ADR-002); the dashboard runs on an EC2 Auto Scaling group that pulls the Next.js container from a Terraform-managed ECR repo (ADR-011); the nginx router and OTel collectors run on ECS Fargate.
+- Frontend: Next.js 14 (App Router), Tailwind CSS, Recharts. Auth: Cognito + NextAuth (ADR-004).
+- Data: DynamoDB for usage, routing, instances and limits. Usage comes from Application Inference Profiles + Bedrock Invocation Logs (ADR-005), not account-wide CloudWatch metrics.
+- Models (Terraform defaults in `terraform/variables.tf`): Opus `global.anthropic.claude-opus-5-5`, Sonnet `global.anthropic.claude-sonnet-5-5`; Codex uses `codex_model_id` (`global.openai.gpt-*`, ADR-014).
+- Region: ap-northeast-2 by default, configurable.
+
+## Layout
+
 ```
-docs/              - Architecture docs, specs, plans, deployment guide, IaC comparison
-.claude/           - Claude settings, hooks, skills
-tools/             - Scripts, prompts
-docker/            - Docker images (devenv Ubuntu/AL2023)
-cdk/               - AWS CDK TypeScript (5 active stacks)
-terraform/         - Terraform HCL (5 modules)
-cloudformation/    - CloudFormation YAML (5 templates) + deploy.sh
-shared/nextjs-app/ - Next.js dashboard (analytics, monitoring, admin)
-agent/             - Agent configurations, MCP server settings
-scripts/           - ECR repos, deployment verification
-tests/             - Container integration tests, E2E tests
+terraform/         Terraform root + 8 modules (network, security, ecs-devenv, ec2-devenv, usage-tracking, dashboard, local-governance, waf)
+lambda/            Python Lambda handlers packaged by Terraform
+shared/nextjs-app/ Next.js dashboard (user portal, admin, analytics, monitoring)
+docker/            DevEnv images (baked into AMIs), dashboard, nginx, OTel collector
+scripts/           Prerequisite checks, ECR/AMI/image builds, verification, PR-review tooling
+tools/             cc-bedrock-local.sh (Local Governance Mode CLI)
+agent/             AgentCore Runtime AI assistant (Strands + MCP Gateway)
+tests/             Fast gate, unit, integration and container tests
+docs/              Architecture, decisions, runbooks, deployment guide
 ```
+
+## Hard rules
+
+These apply to every change. If a task seems to require breaking one, stop and ask.
+
+- **Terraform only.** Do not add CDK, CloudFormation or another deployment IaC; ADR-001 retired them. Every resource, IAM role and the permission boundary is created in Terraform, so `destroy` followed by `apply` reproduces the platform. A role created by hand must be imported into or recreated in Terraform.
+- **No hardcoded domain, account ID or region.** Use Terraform variables (`terraform.tfvars`), SSM Parameter Store or `data` sources so the stack stays portable across accounts.
+- **Ingress goes through CloudFront.** Never allow `0.0.0.0/0` or `::/0` ingress on a security group, and never put a public IP or public listener directly on compute. Load balancers are internal, reached only through CloudFront VPC origins, and admit only the CloudFront VPC-origin security group plus the `X-Custom-Secret` header (ADR-015).
+  Current implementation validates the header in DevEnv nginx. Dashboard
+  CloudFront sends it, but its ALB listener has no header-validation rule; preserve
+  the origin SG restriction and report the remaining guard gap.
+- **Cognito self sign-up stays off** (`allow_admin_create_user_only = true`). Accounts are admin-created or invited.
+- **Keep BASELINE in sync.** A new ADR, or any flag/status change, updates `BASELINE.md` §3 (or §2) in the same PR; without that the change is not considered live. Retired ADR numbers are never reused.
+- Secrets live in Secrets Manager or SecureString SSM parameters referenced from Terraform. Cross-module references use module outputs, `data` sources or SSM rather than export/import patterns.
 
 ## Conventions
-- Korean for docs/communication, English for code/comments
-- Commit messages: conventional commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`)
-- All subnet CIDRs are deploy-time input parameters
-- CloudFront -> ALB security: Prefix List + X-Custom-Secret header
-- DLP security policies: open/restricted/locked (per-user configurable)
-- ECS roles created in consuming stack (avoid CDK cross-stack cyclic refs)
 
-## Key Commands
+- Language (ADR-013): new or substantially rewritten docs, ADRs and code comments are English. Existing Korean or bilingual docs stay valid until their own maintenance update, and a narrow edit does not require translating the file. PR review instructions and output are English. Operator conversation and product UI may be Korean.
+- Conventional commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`, `ci:`, `refactor:`); `.claude/hooks/commit-msg.sh` checks the format.
+- Subnet CIDRs are deploy-time inputs. IAM roles are created in the consuming Terraform module to avoid cross-module cycles.
+- DLP security policy is per user: `open` / `restricted` / `locked`.
+- The dashboard image tag is immutable (`dashboard_image_tag`, never `latest`) because ASG instance refresh depends on the tag string changing.
+
+## Keeping docs current
+
+Update documentation in the same PR when a change actually alters what it describes:
+
+- A change to an architecture decision or module contract updates `docs/architecture.md` and the relevant module `CLAUDE.md`.
+- Write an ADR only when a real decision or trade-off is made, or when the user asks for one. Use the next number after the highest `docs/decisions/ADR-*.md` (BASELINE §3 states it), follow `_TEMPLATE.md`, and update BASELINE as above.
+- A new module or Lambda gets a short `CLAUDE.md` when its contract is not obvious from the code.
+- A new operational procedure goes in `docs/runbooks/`.
+
+Routine fixes, refactors and plans that do not change a decision need no doc or ADR changes.
+
+## Commands
+
 ```bash
-# Docker images
-cd docker && bash build.sh build all           # Build all images
-cd docker && bash build.sh all all             # Build + push to ECR
-bash scripts/create-ecr-repos.sh               # Create ECR repos
-
-# CDK
-cd cdk && npm install && npx cdk synth --all   # Synthesize
-cd cdk && npx cdk deploy --all                 # Deploy all stacks
-cd cdk && npx cdk list                         # List stacks
+# Fast gate: tsc + vitest, pytest, CLI syntax, PR-review stub, boundary invariant, terraform fmt -check
+bash tests/run-all.sh
 
 # Terraform
-cd terraform && terraform init                 # Initialize
-cd terraform && terraform validate             # Validate
-cd terraform && terraform apply                # Deploy
+# Partial S3 backend (`backend "s3" {}` in providers.tf): pass settings at init (use_lockfile needs Terraform >= 1.10)
+terraform -chdir=terraform init \
+  -backend-config="bucket=cc-on-bedrock-tfstate-<ACCOUNT_ID>" \
+  -backend-config="key=cc-on-bedrock/terraform.tfstate" \
+  -backend-config="region=<REGION>" -backend-config="encrypt=true" -backend-config="use_lockfile=true"
+terraform -chdir=terraform fmt -recursive
+terraform -chdir=terraform validate
+terraform -chdir=terraform plan
+terraform -chdir=terraform apply        # persistent data EBS volumes survive destroy
 
-# CloudFormation
-cd cloudformation && bash deploy.sh            # Deploy all stacks (sequential)
-cd cloudformation && bash destroy.sh           # Destroy all stacks (reverse)
+# Images and AMIs (ARM64)
+bash scripts/01-create-ecr-repos.sh                                       # legacy repo bootstrap; ownership caveat below
+IMAGE_TAG=$(git rev-parse --short HEAD) bash scripts/05-build-docker-images.sh dashboard
+bash scripts/build-ami.sh ubuntu                                          # or al2023; registers the AMI ID in SSM
 
-# Next.js Dashboard
-cd shared/nextjs-app && npm install && npm run dev   # Dev server
-cd shared/nextjs-app && npx tsc --noEmit             # Type check
+# Dashboard
+cd shared/nextjs-app && npm install && npm run dev
+cd shared/nextjs-app && npx tsc --noEmit && npx vitest run
 
-# Tests
-bash tests/integration/test-e2e.sh             # Full E2E test
-bash tests/docker/test-devenv.sh               # Container tests
-bash scripts/verify-deployment.sh example.com  # Post-deploy verify
+# Integration and post-deploy verification
+bash tests/integration/test-e2e.sh
+bash tests/docker/test-devenv.sh
+bash scripts/verify-deployment.sh "${DEPLOYMENT_DOMAIN:?set deployment domain}"
+
+# PR-review tooling (offline)
+python3 -m unittest discover -s scripts/pr-review -p 'test_*.py'
 ```
 
----
+The legacy repository helper also creates nginx, which is Terraform-managed.
+Bootstrap/import `module.ecs_devenv[0].aws_ecr_repository.nginx` before using it;
+do not create duplicate repositories. See `docs/deployment-guide.md` for profile-
+specific initialization and image ordering. The current full E2E/Docker `all`
+paths still reference removed LiteLLM; report relevant checks and prerequisites.
 
-## Auto-Sync Rules
+Fresh dashboard bootstrap is two-phase; see `terraform/CLAUDE.md`.
 
-Rules below are applied automatically after Plan mode exit and on major code changes.
+## PR review
 
-### Post-Plan Mode Actions
-After exiting Plan mode (`/plan`), before starting implementation:
+CI runs a Codex lens panel and a Claude chair (`ROLE_REVIEW=0`; owner decision 2026-10-21, ADR-013 amendment). Codex `global.openai.gpt-6.1-sol` reviews each lens L2–L5 in parallel. Claude Opus 5.5 runs as a tool-less chair: it reviews the same diff itself, adjudicates the Codex findings and emits the single `VERDICT`. A lens Codex did not complete forces `VERDICT: FAIL`. Diffs over 12,000 lines or 512,000 bytes are blocked, never truncated. Kiro is not in the CI panel. The specialist protocol (`docs/pr-review-specialists.md`) is retained behind `ROLE_REVIEW=1`. Failed or incomplete required output is never a clean review, and the chair cannot waive a coverage failure.
 
-1. **Architecture decision made** -> Update `docs/architecture.md`
-2. **Technical choice/trade-off made** -> Create `docs/decisions/ADR-NNN-title.md`
-3. **New module added** -> Create `CLAUDE.md` in that module directory
-4. **Operational procedure defined** -> Create runbook in `docs/runbooks/`
-5. **Changes needed in this file** -> Update relevant sections above
-
-### Code Change Sync Rules
-- New directory under any IaC folder -> Must create `CLAUDE.md` alongside
-- CDK stack added/changed -> Update `cdk/` CLAUDE.md and `docs/architecture.md`
-- Terraform module added/changed -> Update `terraform/` CLAUDE.md
-- CloudFormation template added/changed -> Update `cloudformation/` CLAUDE.md
-- Docker image changed -> Update `docker/` CLAUDE.md
-- Dashboard page/API added -> Update `shared/nextjs-app/` CLAUDE.md
-- Infrastructure changed -> Update `docs/architecture.md` Infrastructure section
-
-### ADR Numbering
-Find the highest number in `docs/decisions/ADR-*.md` and increment by 1.
-Format: `ADR-NNN-concise-title.md`
+PR review instructions, guides, related ADRs and review output are English-only.
