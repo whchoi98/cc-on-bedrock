@@ -133,7 +133,7 @@ describe('startContainerSchema', () => {
 describe('stopContainerSchema', () => {
   it('accepts valid task ARN', () => {
     const result = stopContainerSchema.safeParse({
-      taskArn: 'arn:aws:ecs:ap-northeast-2:180294183052:task/cc-on-bedrock-devenv/abc123',
+      taskArn: 'arn:aws:ecs:ap-northeast-2:123456789012:task/cc-on-bedrock-devenv/abc123',
     });
     expect(result.success).toBe(true);
   });

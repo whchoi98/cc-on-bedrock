@@ -11,6 +11,8 @@ __pycache__/
 # CDK
 cdk/cdk.out/
 cdk/node_modules/
+# Lookup cache: its keys hold the account id; CDK regenerates it on synth
+cdk/cdk.context.json
 
 # Terraform
 terraform/.terraform/

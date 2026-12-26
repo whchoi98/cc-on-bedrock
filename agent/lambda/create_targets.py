@@ -1,6 +1,7 @@
 """
 Create CC-on-Bedrock Gateway + Lambda Targets
-Usage: ACCOUNT_ID=061525506239 python3 agent/lambda/create_targets.py
+Usage: python3 agent/lambda/create_targets.py
+       (account id: ACCOUNT_ID when set, otherwise read from STS)
 
 1. Creates 3 Lambda functions (cc-ecs-mcp, cc-cloudwatch-mcp, cc-dynamodb-mcp)
 2. Creates Gateway (cconbedrock-gateway)

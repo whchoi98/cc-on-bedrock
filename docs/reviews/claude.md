@@ -24,10 +24,10 @@
 
 ## Findings Detail
 
-### 01. Hardcoded AWS Account ID `061525506239`
+### 01. Hardcoded AWS Account ID `123456789012`
 - **Severity**: Critical
 - **Locations**:
-  - `shared/nextjs-app/src/lib/aws-clients.ts:52` - `process.env.AWS_ACCOUNT_ID ?? "061525506239"`
+  - `shared/nextjs-app/src/lib/aws-clients.ts:52` - `process.env.AWS_ACCOUNT_ID ?? "123456789012"`
   - `shared/nextjs-app/src/app/api/ai/runtime/route.ts:16` - Full ARN with account ID
   - `cdk/lib/05-dashboard-stack.ts:122` - S3 bucket path in UserData
   - `cdk/cdk.context.json:2` - AZ lookup key

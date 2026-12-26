@@ -493,7 +493,7 @@ Layer 7  ┌────────────────────▼─�
 │    ↓                                                               │
 │  tar czf dashboard-app.tar.gz .                                    │
 │    ↓                                                               │
-│  aws s3 cp → s3://cc-on-bedrock-deploy-061525506239/dashboard/     │
+│  aws s3 cp → s3://cc-on-bedrock-deploy-123456789012/dashboard/     │
 │    ↓                                                               │
 │  SSM RunCommand → EC2:                                             │
 │    pm2 kill → tar extract → pm2 start server.js                   │
@@ -1035,7 +1035,7 @@ Layer 7  ┌────────────────────▼─�
 │    ↓                                                               │
 │  tar czf dashboard-app.tar.gz .                                    │
 │    ↓                                                               │
-│  aws s3 cp → s3://cc-on-bedrock-deploy-061525506239/dashboard/     │
+│  aws s3 cp → s3://cc-on-bedrock-deploy-123456789012/dashboard/     │
 │    ↓                                                               │
 │  SSM RunCommand → EC2:                                             │
 │    pm2 kill → tar extract → pm2 start server.js                   │

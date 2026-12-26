@@ -26,19 +26,21 @@ Bedrock AgentCore Runtime에 배포되는 AI Assistant 에이전트. Strands 프
 
 ## Commands
 ```bash
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
 # Build & push
-docker build --platform linux/arm64 -t 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest .
-docker push 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest
+docker build --platform linux/arm64 -t $ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest .
+docker push $ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest
 
 # Update AgentCore Runtime (after ECR push)
 aws bedrock-agentcore-control update-agent-runtime \
   --agent-runtime-id cconbedrock_agent-xcceE4DydC \
-  --agent-runtime-artifact '{"containerConfiguration":{"containerUri":"061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest"}}' \
+  --agent-runtime-artifact '{"containerConfiguration":{"containerUri":"'"$ACCOUNT_ID"'.dkr.ecr.ap-northeast-2.amazonaws.com/cc-on-bedrock/agent:latest"}}' \
   --region ap-northeast-2
 
 # Test invocation
 aws bedrock-agentcore invoke-agent-runtime \
-  --agent-runtime-arn arn:aws:bedrock-agentcore:ap-northeast-2:061525506239:runtime/cconbedrock_agent-xcceE4DydC \
+  --agent-runtime-arn arn:aws:bedrock-agentcore:ap-northeast-2:$ACCOUNT_ID:runtime/cconbedrock_agent-xcceE4DydC \
   --qualifier DEFAULT \
   --payload $(echo -n '{"prompt":"hello"}' | base64 -w0) \
   --region ap-northeast-2 /tmp/response.json

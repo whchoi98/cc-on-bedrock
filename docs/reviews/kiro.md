@@ -8,17 +8,17 @@
 
 ## 1. Hardcoded Dependencies
 
-### [Critical] Hardcoded AWS Account ID `061525506239`
+### [Critical] Hardcoded AWS Account ID `123456789012`
 
 Production account ID is embedded in multiple source files. Anyone cloning this repo gets a non-functional or dangerous deployment pointing at the wrong account.
 
 | File | Line | Value |
 |------|------|-------|
-| `cdk/cdk.context.json` | 2 | `availability-zones:account=061525506239` |
-| `cdk/lib/05-dashboard-stack.ts` | 122 | `s3://cc-on-bedrock-deploy-061525506239/dashboard/...` |
-| `shared/nextjs-app/src/lib/aws-clients.ts` | 52 | `const accountId = process.env.AWS_ACCOUNT_ID ?? "061525506239"` |
-| `shared/nextjs-app/src/app/api/ai/runtime/route.ts` | 16 | `arn:aws:bedrock-agentcore:ap-northeast-2:061525506239:runtime/...` |
-| `agent/lambda/create_targets.py` | 18 | `ACCOUNT_ID = os.environ.get("ACCOUNT_ID", "061525506239")` |
+| `cdk/cdk.context.json` | 2 | `availability-zones:account=123456789012` |
+| `cdk/lib/05-dashboard-stack.ts` | 122 | `s3://cc-on-bedrock-deploy-123456789012/dashboard/...` |
+| `shared/nextjs-app/src/lib/aws-clients.ts` | 52 | `const accountId = process.env.AWS_ACCOUNT_ID ?? "123456789012"` |
+| `shared/nextjs-app/src/app/api/ai/runtime/route.ts` | 16 | `arn:aws:bedrock-agentcore:ap-northeast-2:123456789012:runtime/...` |
+| `agent/lambda/create_targets.py` | 18 | `ACCOUNT_ID = os.environ.get("ACCOUNT_ID", "123456789012")` |
 | `agent/CLAUDE.md` | 30-41 | Multiple ECR URIs and ARNs with account ID |
 
 **Fix**: Replace all hardcoded account IDs with environment variables or CDK/Terraform intrinsics (`cdk.Aws.ACCOUNT_ID`, `data.aws_caller_identity`). The S3 bucket in UserData should use `aws sts get-caller-identity` at runtime.
@@ -286,7 +286,7 @@ None of the ECS task definitions set `readonlyRootFilesystem: true`. This allows
 
 `cdk/cdk.context.json` line 2:
 ```json
-"availability-zones:account=061525506239:region=ap-northeast-2": [...]
+"availability-zones:account=123456789012:region=ap-northeast-2": [...]
 ```
 
 This file is committed to git and exposes the AWS account ID. While account IDs aren't secrets, they enable targeted attacks (cross-account role assumption attempts, resource enumeration).
@@ -351,7 +351,7 @@ Replacing: [38;5;141mdocs/reviews/kiro.md[0m
 [0m[0m
 [38;5;252m[1m## Critical Findings (3)[0m[0m
 [0m[0m
-1. [1mHardcoded AWS Account ID [38;5;10m061525506239[0m[22m — embedded in 6+ source files including [38;5;10maws-clients.ts[0m, [38;5;10mroute.ts[0m, [38;5;10mcreate_targets.py[0m, and [38;5;10mcdk.context.json[0m. Anyone with repo access knows the target account.[0m[0m
+1. [1mHardcoded AWS Account ID [38;5;10m123456789012[0m[22m — embedded in 6+ source files including [38;5;10maws-clients.ts[0m, [38;5;10mroute.ts[0m, [38;5;10mcreate_targets.py[0m, and [38;5;10mcdk.context.json[0m. Anyone with repo access knows the target account.[0m[0m
 [0m[0m
 2. [1mHardcoded Default Password [38;5;10mCcOnBedrock2026![0m[22m — in [38;5;10maws-clients.ts:340[0m as a fallback for [38;5;10mCODESERVER_PASSWORD[0m. Every container gets this password if the env var isn't set.[0m[0m
 [0m[0m

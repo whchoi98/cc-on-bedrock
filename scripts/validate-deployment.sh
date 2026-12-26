@@ -5,7 +5,7 @@ set -euo pipefail
 
 CLUSTER="cc-on-bedrock-devenv"
 REGION="ap-northeast-2"
-ACCOUNT_ID="180294183052"
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 DASHBOARD_URL="https://cconbedrock-dashboard.atomai.click"
 DEVENV_DOMAIN="dev.atomai.click"
 ROUTING_TABLE="cc-routing-table"

@@ -15,7 +15,7 @@
 
 ## Critical Findings (Immediate Action Required)
 
-### 1. Hardcoded AWS Account ID `061525506239`
+### 1. Hardcoded AWS Account ID `123456789012`
 **Severity**: Critical | **Found by**: Codex, Kiro
 
 Production account ID embedded in 6+ files across CDK, Next.js, Lambda, and cdk.context.json.

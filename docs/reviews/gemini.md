@@ -46,7 +46,7 @@ This report outlines the security and architectural findings for the CC-on-Bedro
 ### 05. Hardcoded Environment-Specific Values
 *   **Severity**: **Medium**
 *   **Location**: Multiple files (e.g., `shared/nextjs-app/src/lib/aws-clients.ts`, `cdk/lib/05-dashboard-stack.ts`)
-*   **Description**: AWS Account ID `061525506239` and region `ap-northeast-2` are hardcoded as defaults or explicitly in infrastructure and application code. This makes the project difficult to deploy in other environments and leaks infrastructure details.
+*   **Description**: AWS Account ID `123456789012` and region `ap-northeast-2` are hardcoded as defaults or explicitly in infrastructure and application code. This makes the project difficult to deploy in other environments and leaks infrastructure details.
 *   **Recommendation**: Parameterize these values using CDK/Terraform variables and inject them via Environment Variables at runtime.
 
 ### 06. Ineffective DLP Restricted Security Group
