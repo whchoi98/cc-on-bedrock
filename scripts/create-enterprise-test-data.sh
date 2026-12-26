@@ -1,11 +1,11 @@
 #!/bin/bash
 # Create Enterprise test data: users, dept-managers, admin, department budgets
-# Usage: USER_POOL_ID=ap-northeast-2_XXXXX bash scripts/create-enterprise-test-data.sh
+# Usage: TEMP_PASSWORD='...' USER_POOL_ID=ap-northeast-2_XXXXX bash scripts/create-enterprise-test-data.sh
 set -euo pipefail
 
 REGION="${REGION:-ap-northeast-2}"
 USER_POOL_ID="${USER_POOL_ID:-}"
-TEMP_PASSWORD="!234Qwer"
+TEMP_PASSWORD="${TEMP_PASSWORD:?Set TEMP_PASSWORD to the initial password of the test users}"
 
 if [ -z "$USER_POOL_ID" ]; then
   USER_POOL_ID=$(aws cognito-idp list-user-pools --max-results 10 --region "$REGION" \
@@ -139,5 +139,5 @@ echo "  Total:          36 users"
 echo "  Departments:    5 (engineering, data-science, product, devops, research)"
 echo "  Department budgets created in DynamoDB"
 echo ""
-echo "  Temp password for all: $TEMP_PASSWORD"
+echo "  Temp password for all: the value of TEMP_PASSWORD"
 echo "  Users must change password on first login."
