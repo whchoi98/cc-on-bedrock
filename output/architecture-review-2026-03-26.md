@@ -292,7 +292,7 @@ This is good but incomplete. Recommendations:
 
 | # | Issue | Severity | Status | Detail |
 |---|-------|----------|--------|--------|
-| S1 | **Shared code-server password** | 🔴 CRITICAL | ⚠️ UNRESOLVED | All users share `CcOnBedrock2026!`. Hardcoded in `aws-clients.ts` line: `CODESERVER_PASSWORD: "CcOnBedrock2026!"`. Any user can access any other user's dev environment by guessing the subdomain URL. |
+| S1 | **Shared code-server password** | 🔴 CRITICAL | ⚠️ UNRESOLVED | All users share `<REDACTED>`. Hardcoded in `aws-clients.ts` line: `CODESERVER_PASSWORD: "<REDACTED>"`. Any user can access any other user's dev environment by guessing the subdomain URL. |
 | S2 | **EFS cross-tenant access** | 🔴 HIGH | ⚠️ UNRESOLVED | No Access Points. All containers mount the same EFS root. User A can `ls /home/coder/users/userB/`. See Section 3.4. |
 | S3 | **Bedrock wildcard resource** | 🟡 MEDIUM | ⚠️ UNRESOLVED | ECS Instance Role and Task Role both use `Resource: '*'` for Bedrock. The CDK Task Role correctly scopes to `anthropic.claude-*` patterns, but the Instance Role (line 131 of 04-ecs-devenv-stack.ts) and Terraform both use `Resource: '*'`. |
 | S4 | **Dashboard secret in CloudFormation output** | 🟡 MEDIUM | ⚠️ UNRESOLVED | `cloudfrontSecret.secretValue.unsafeUnwrap()` in 05-dashboard-stack.ts embeds the secret in the CloudFormation template. Anyone with `cloudformation:GetTemplate` can read it. |

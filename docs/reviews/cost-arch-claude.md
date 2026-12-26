@@ -167,7 +167,7 @@ const accessPoint = new efs.AccessPoint(this, 'UserAccessPoint', {
 | 이슈 | 상태 | 비고 |
 |------|------|------|
 | Hardcoded Account ID | 미해결 | 6개+ 파일 |
-| Default Password `CcOnBedrock2026!` | 미해결 | aws-clients.ts |
+| Default Password `<REDACTED>` | 미해결 | aws-clients.ts |
 | EFS Access Point 미사용 | 미해결 | 위 EFS 섹션 참조 |
 | Wildcard IAM `Resource: *` | 부분 해결 | ECS Task Role은 scoped, Instance/Dashboard Role은 미해결 |
 | ALB `0.0.0.0/0:80` | 미해결 | 3개 IaC 모두 |

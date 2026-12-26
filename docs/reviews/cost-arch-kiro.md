@@ -166,7 +166,7 @@
 +    292: 
 +    293: | # | Issue | Severity | Status | Detail |
 +    294: |---|-------|----------|--------|--------|
-+    295: | S1 | **Shared code-server password** | 🔴 CRITICAL | ⚠️ UNRESOLVED | All users share `CcOnBedrock2026!`. Hardcoded in `aws-clients.ts` line: `CODESERVER_PASSWORD: "CcOnBedrock2026!"`. Any user can access any other user's dev environment by guessing the subdomain URL. |
++    295: | S1 | **Shared code-server password** | 🔴 CRITICAL | ⚠️ UNRESOLVED | All users share `<REDACTED>`. Hardcoded in `aws-clients.ts` line: `CODESERVER_PASSWORD: "<REDACTED>"`. Any user can access any other user's dev environment by guessing the subdomain URL. |
 +    296: | S2 | **EFS cross-tenant access** | 🔴 HIGH | ⚠️ UNRESOLVED | No Access Points. All containers mount the same EFS root. User A can `ls /home/coder/users/userB/`. See Section 3.4. |
 +    297: | S3 | **Bedrock wildcard resource** | 🟡 MEDIUM | ⚠️ UNRESOLVED | ECS Instance Role and Task Role both use `Resource: '*'` for Bedrock. The CDK Task Role correctly scopes to `anthropic.claude-*` patterns, but the Instance Role (line 131 of 04-ecs-devenv-stack.ts) and Terraform both use `Resource: '*'`. |
 +    298: | S4 | **Dashboard secret in CloudFormation output** | 🟡 MEDIUM | ⚠️ UNRESOLVED | `cloudfrontSecret.secretValue.unsafeUnwrap()` in 05-dashboard-stack.ts embeds the secret in the CloudFormation template. Anyone with `cloudformation:GetTemplate` can read it. |
@@ -271,7 +271,7 @@ Creating: /home/ec2-user/cc-on-bedrock/output/architecture-review-2026-03-26.md
 ## Key Findings
 ### 🔴 Critical (4 items)
 1. EFS Bursting throughput will collapse at 30+ users — With 300 GB stored, baseline is only 15 MiB/s. Concurrent npm install (thousands of small files) will exhaust burst credits in minutes, dropping to crawl speed. Switch to Elastic Throughput ($64/mo extra).
-2. Shared code-server password — All users share CcOnBedrock2026! hardcoded in aws-clients.ts. Any user can access any other user's dev environment by guessing the subdomain URL.
+2. Shared code-server password — All users share <REDACTED> hardcoded in aws-clients.ts. Any user can access any other user's dev environment by guessing the subdomain URL.
 3. No EFS tenant isolation — All containers mount EFS root /. User A can ls /home/coder/users/userB/. Fix: implement EFS Access Points with per-user posixUser enforcement.
 4. No EFS CloudWatch alarms — BurstCreditBalance depletion goes undetected until users complain about 10-minute npm install times.
 ### 🟡 Medium (8 items)

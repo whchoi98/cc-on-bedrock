@@ -89,7 +89,7 @@ This prefix list ID is specific to `ap-northeast-2`. Deploying to any other regi
 
 `shared/nextjs-app/src/lib/aws-clients.ts` line 340:
 ```typescript
-{ name: "CODESERVER_PASSWORD", value: process.env.CODESERVER_PASSWORD ?? "CcOnBedrock2026!" },
+{ name: "CODESERVER_PASSWORD", value: process.env.CODESERVER_PASSWORD ?? "<REDACTED>" },
 ```
 
 A default password is embedded in application source code. If the `CODESERVER_PASSWORD` env var is not set, every user container gets the same known password.
@@ -353,7 +353,7 @@ Replacing: [38;5;141mdocs/reviews/kiro.md[0m
 [0m[0m
 1. [1mHardcoded AWS Account ID [38;5;10m123456789012[0m[22m — embedded in 6+ source files including [38;5;10maws-clients.ts[0m, [38;5;10mroute.ts[0m, [38;5;10mcreate_targets.py[0m, and [38;5;10mcdk.context.json[0m. Anyone with repo access knows the target account.[0m[0m
 [0m[0m
-2. [1mHardcoded Default Password [38;5;10mCcOnBedrock2026![0m[22m — in [38;5;10maws-clients.ts:340[0m as a fallback for [38;5;10mCODESERVER_PASSWORD[0m. Every container gets this password if the env var isn't set.[0m[0m
+2. [1mHardcoded Default Password [38;5;10m<REDACTED>[0m[22m — in [38;5;10maws-clients.ts:340[0m as a fallback for [38;5;10mCODESERVER_PASSWORD[0m. Every container gets this password if the env var isn't set.[0m[0m
 [0m[0m
 3. [1mAccount ID committed in [38;5;10mcdk.context.json[0m[22m — CDK auto-generates this file with account-specific data, but it's tracked in git.[0m[0m
 [0m[0m
