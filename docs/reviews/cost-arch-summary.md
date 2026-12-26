@@ -118,7 +118,7 @@
 | 이슈 | 파일 |
 |------|------|
 | Hardcoded Account ID `061525506239` | 6개+ 파일 |
-| 기본 비밀번호 `CcOnBedrock2026!` | aws-clients.ts:340 |
+| 기본 비밀번호 `<REDACTED>` | aws-clients.ts:340 |
 | Wildcard IAM `Resource: *` | Instance/Dashboard Role |
 | ALB `0.0.0.0/0:80` | CDK/TF/CFN 모두 |
 | `unsafeUnwrap()` | dashboard-stack.ts:196 |

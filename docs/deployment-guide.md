@@ -257,7 +257,7 @@ aws cognito-idp admin-create-user \
     Name=custom:container_os,Value=ubuntu \
     Name=custom:resource_tier,Value=standard \
     Name=custom:security_policy,Value=open \
-  --temporary-password 'TempPass123!'
+  --temporary-password '<TEMP_PASSWORD>'
 
 # admin 그룹에 추가
 aws cognito-idp admin-add-user-to-group \

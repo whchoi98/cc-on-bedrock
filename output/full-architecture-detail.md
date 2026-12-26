@@ -245,7 +245,7 @@
 │  │                                                                │   │
 │  │  Browser → CloudFront → ALB (Host 라우팅) → ECS Task           │   │
 │  │    │                                                           │   │
-│  │    │ code-server 패스워드: CcOnBedrock2026!                    │   │
+│  │    │ code-server 패스워드: <REDACTED>                          │   │
 │  │    ▼                                                           │   │
 │  │  VS Code 개발환경 (code-server:8080)                           │   │
 │  │    │                                                           │   │
@@ -787,7 +787,7 @@ Layer 7  ┌────────────────────▼─�
 │  │                                                                │   │
 │  │  Browser → CloudFront → ALB (Host routing) → ECS Task          │   │
 │  │    │                                                           │   │
-│  │    │ code-server password: CcOnBedrock2026!                    │   │
+│  │    │ code-server password: <REDACTED>                          │   │
 │  │    ▼                                                           │   │
 │  │  VS Code Development Environment (code-server:8080)            │   │
 │  │    │                                                           │   │

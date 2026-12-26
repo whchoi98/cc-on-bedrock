@@ -31,7 +31,7 @@ Production account ID embedded in 6+ files across CDK, Next.js, Lambda, and cdk.
 
 **Fix**: Replace with `cdk.Aws.ACCOUNT_ID`, `data.aws_caller_identity`, or runtime `sts get-caller-identity`. Add `cdk.context.json` to `.gitignore`.
 
-### 2. Hardcoded Default Password `CcOnBedrock2026!`
+### 2. Hardcoded Default Password `<REDACTED>`
 **Severity**: Critical | **Found by**: Codex, Kiro
 
 `aws-clients.ts:340` injects a known password for all code-server containers when `CODESERVER_PASSWORD` env var is unset.
