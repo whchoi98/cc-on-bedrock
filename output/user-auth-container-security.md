@@ -177,7 +177,7 @@
      │ 4. code-server 패스워드 입력 화면       │                   │
      │<──────────────────┤<──────────────────┤<──────────────────│
      │                   │                   │                   │
-     │ 5. 패스워드 입력 (CcOnBedrock2026!)    │                   │
+     │ 5. 패스워드 입력 (<REDACTED>)          │                   │
      ├──────────────────>│──────────────────>│──────────────────>│
      │                   │                   │                   │
      │ 6. VS Code 개발환경 (code-server)      │                   │
@@ -190,7 +190,7 @@
 | 항목 | Dashboard | DevEnv (code-server) |
 |------|-----------|---------------------|
 | **인증 방식** | Cognito OAuth 2.0 | 고정 패스워드 |
-| **패스워드** | 사용자별 개별 설정 | `CcOnBedrock2026!` (전체 동일) |
+| **패스워드** | 사용자별 개별 설정 | `<REDACTED>` (전체 동일) |
 | **세션 유지** | JWT (8시간) | code-server 세션 |
 | **MFA** | Cognito 설정 가능 | 미지원 |
 | **URL** | `cconbedrock-dashboard.whchoi.net` | `{subdomain}.dev.whchoi.net` |
@@ -262,7 +262,7 @@ Policy: Locked     ────────────────────�
 | `CLAUDE_CODE_USE_BEDROCK` | `1` | Claude Code가 Bedrock Direct 모드 사용 |
 | `SECURITY_POLICY` | `open/restricted/locked` | code-server DLP 정책 적용 |
 | `USER_SUBDOMAIN` | `user01` | 사용자 식별 |
-| `CODESERVER_PASSWORD` | `CcOnBedrock2026!` | code-server 로그인 패스워드 |
+| `CODESERVER_PASSWORD` | `<REDACTED>` | code-server 로그인 패스워드 |
 | `AWS_DEFAULT_REGION` | `ap-northeast-2` | AWS 서비스 리전 |
 
 ### 3.4 IAM 역할 구조
@@ -819,7 +819,7 @@ Content:
      │ 4. code-server password prompt        │                   │
      │<──────────────────┤<──────────────────┤<──────────────────│
      │                   │                   │                   │
-     │ 5. Enter password (CcOnBedrock2026!)  │                   │
+     │ 5. Enter password (<REDACTED>)        │                   │
      ├──────────────────>│──────────────────>│──────────────────>│
      │                   │                   │                   │
      │ 6. VS Code dev environment (code-server)                  │
@@ -832,7 +832,7 @@ Content:
 | Item | Dashboard | DevEnv (code-server) |
 |------|-----------|---------------------|
 | **Auth Method** | Cognito OAuth 2.0 | Fixed password |
-| **Password** | Per-user individual | `CcOnBedrock2026!` (shared) |
+| **Password** | Per-user individual | `<REDACTED>` (shared) |
 | **Session Duration** | JWT (8 hours) | code-server session |
 | **MFA** | Configurable via Cognito | Not supported |
 | **URL** | `cconbedrock-dashboard.whchoi.net` | `{subdomain}.dev.whchoi.net` |
@@ -904,7 +904,7 @@ Policy: Locked     ────────────────────�
 | `CLAUDE_CODE_USE_BEDROCK` | `1` | Claude Code uses Bedrock Direct mode |
 | `SECURITY_POLICY` | `open/restricted/locked` | Applies code-server DLP policy |
 | `USER_SUBDOMAIN` | `user01` | User identification |
-| `CODESERVER_PASSWORD` | `CcOnBedrock2026!` | code-server login password |
+| `CODESERVER_PASSWORD` | `<REDACTED>` | code-server login password |
 | `AWS_DEFAULT_REGION` | `ap-northeast-2` | AWS service region |
 
 ### 3.4 IAM Role Structure
