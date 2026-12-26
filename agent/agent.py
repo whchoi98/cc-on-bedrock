@@ -28,8 +28,9 @@ SERVICE = "bedrock-agentcore"
 
 # Bedrock Model
 model = BedrockModel(
-    model_id=os.environ.get("BEDROCK_MODEL_ID", "global.anthropic.claude-sonnet-4-6"),
+    model_id=os.environ.get("BEDROCK_MODEL_ID", "global.anthropic.claude-sonnet-5-6"),
     region_name=GATEWAY_REGION,
+    additional_request_fields={"output_config": {"effort": "medium"}},
 )
 
 # ============================================================================
@@ -144,6 +145,15 @@ def build_conversation(payload):
     return user_input, []
 
 
+def extract_text(result):
+    """Join the text blocks of the final message (reasoning blocks may come first)."""
+    text = "".join(block["text"] for block in result.message["content"] if "text" in block)
+    if text:
+        return text
+    logging.warning(f"No text in response (stop_reason: {result.stop_reason})")
+    return f"No answer was generated (stop reason: {result.stop_reason})."
+
+
 # Main handler
 @app.entrypoint
 def handler(payload):
@@ -163,7 +173,7 @@ def handler(payload):
             messages=history if history else None,
         )
         response = agent(user_input)
-        return response.message["content"][0]["text"]
+        return extract_text(response)
 
     logging.info(f"Gateway: {gateway_url} (history: {len(history)} messages)")
 
@@ -185,7 +195,7 @@ def handler(payload):
             )
 
             response = agent(user_input)
-            return response.message["content"][0]["text"]
+            return extract_text(response)
 
     except Exception as e:
         logging.error(f"Gateway MCP error: {e}")
@@ -197,7 +207,7 @@ def handler(payload):
             messages=history if history else None,
         )
         response = agent(user_input)
-        return response.message["content"][0]["text"]
+        return extract_text(response)
 
 
 if __name__ == "__main__":

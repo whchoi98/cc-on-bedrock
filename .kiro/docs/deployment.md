@@ -2,7 +2,7 @@
 
 ## Prerequisites
 - AWS CLI v2.15+, Docker 24+, Node.js 20+
-- AWS account with Bedrock model access enabled (Opus 4.6, Sonnet 4.6, Haiku 4.5)
+- AWS account with Bedrock model access enabled (Opus 4.6, Sonnet 5.6, Haiku 5.5)
 - Route 53 hosted zone for custom domain
 
 ## Step 1: ECR Repositories

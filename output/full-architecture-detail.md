@@ -119,7 +119,7 @@
 │  │  Next.js API Route                                                  │  │
 │  │    │                                                                │  │
 │  │    ├─── ConverseStreamCommand ──────────────────→ Bedrock          │  │
-│  │    │    (토큰 단위 실시간 스트리밍)                   Sonnet 4.6    │  │
+│  │    │    (토큰 단위 실시간 스트리밍)                   Sonnet 5.6    │  │
 │  │    │                                                                │  │
 │  │    ├─── Tool Use (최대 5회 루프)                                    │  │
 │  │    │    ├── get_container_status  → ECS API (직접)                  │  │
@@ -142,7 +142,7 @@
 │  │    │ InvokeAgentRuntimeCommand                                      │  │
 │  │    ▼                                                                │  │
 │  │  AgentCore Runtime (cconbedrock_assistant_v2)                       │  │
-│  │    │  Strands Agent + BedrockModel (Sonnet 4.6)                     │  │
+│  │    │  Strands Agent + BedrockModel (Sonnet 5.6)                     │  │
 │  │    │  PUBLIC network mode                                           │  │
 │  │    │                                                                │  │
 │  │    │ MCPClient (SigV4 signed)                                       │  │
@@ -252,7 +252,7 @@
 │  │    │ Claude Code → CLAUDE_CODE_USE_BEDROCK=1                   │   │
 │  │    │ → ECS Task Role → IMDS → Bedrock VPC Endpoint             │   │
 │  │    ▼                                                           │   │
-│  │  Amazon Bedrock (Sonnet 4.6 / Opus 4.6)                       │   │
+│  │  Amazon Bedrock (Sonnet 5.6 / Opus 4.6)                       │   │
 │  └────────────────────────────────────────────────────────────────┘   │
 │                                                                      │
 └──────────────────────────────────────────────────────────────────────┘
@@ -661,7 +661,7 @@ Layer 7  ┌────────────────────▼─�
 │  │  Next.js API Route                                                  │  │
 │  │    │                                                                │  │
 │  │    ├─── ConverseStreamCommand ──────────────────→ Bedrock          │  │
-│  │    │    (token-level real-time streaming)             Sonnet 4.6    │  │
+│  │    │    (token-level real-time streaming)             Sonnet 5.6    │  │
 │  │    │                                                                │  │
 │  │    ├─── Tool Use (up to 5 loop iterations)                          │  │
 │  │    │    ├── get_container_status  → ECS API (direct)                │  │
@@ -684,7 +684,7 @@ Layer 7  ┌────────────────────▼─�
 │  │    │ InvokeAgentRuntimeCommand                                      │  │
 │  │    ▼                                                                │  │
 │  │  AgentCore Runtime (cconbedrock_assistant_v2)                       │  │
-│  │    │  Strands Agent + BedrockModel (Sonnet 4.6)                     │  │
+│  │    │  Strands Agent + BedrockModel (Sonnet 5.6)                     │  │
 │  │    │  PUBLIC network mode                                           │  │
 │  │    │                                                                │  │
 │  │    │ MCPClient (SigV4 signed)                                       │  │
@@ -794,7 +794,7 @@ Layer 7  ┌────────────────────▼─�
 │  │    │ Claude Code → CLAUDE_CODE_USE_BEDROCK=1                   │   │
 │  │    │ → ECS Task Role → IMDS → Bedrock VPC Endpoint             │   │
 │  │    ▼                                                           │   │
-│  │  Amazon Bedrock (Sonnet 4.6 / Opus 4.6)                       │   │
+│  │  Amazon Bedrock (Sonnet 5.6 / Opus 4.6)                       │   │
 │  └────────────────────────────────────────────────────────────────┘   │
 │                                                                      │
 └──────────────────────────────────────────────────────────────────────┘

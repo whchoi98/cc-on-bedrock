@@ -62,7 +62,7 @@ graph TB
     end
 
     subgraph AWS_Services["AWS Services"]
-        Bedrock["Amazon Bedrock<br/>Opus 4.6 / Sonnet 4.6"]
+        Bedrock["Amazon Bedrock<br/>Opus 4.6 / Sonnet 5.6"]
         Bedrock_VPCE["Bedrock<br/>VPC Endpoint"]
         ECR["Amazon ECR<br/>devenv images"]
         CW["CloudWatch<br/>Container Insights"]

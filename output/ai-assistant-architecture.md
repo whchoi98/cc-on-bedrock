@@ -41,13 +41,13 @@ CC-on-Bedrock AI Assistant는 **Bedrock Converse API** + **Tool Use** + **AgentC
 │                                                                  │
 │  ┌────────────────────────────────────────────────────────────┐  │
 │  │  Bedrock Converse API (ConverseStreamCommand)              │  │
-│  │  Model: claude-sonnet-4-6 (global)                         │  │
+│  │  Model: claude-sonnet-5-6 (global)                         │  │
 │  │                                                            │  │
 │  │  System Prompt + 사용자 메시지 + Tool Config                │  │
 │  │           │                                                │  │
 │  │           ▼                                                │  │
 │  │  ┌─────────────────────────────────────────────┐           │  │
-│  │  │  Claude Sonnet 4.6 응답                      │           │  │
+│  │  │  Claude Sonnet 5.6 응답                      │           │  │
 │  │  │                                             │           │  │
 │  │  │  텍스트 응답   or   Tool Use 요청            │           │  │
 │  │  │  (스트리밍)         (tool_use stop reason)   │           │  │
@@ -159,8 +159,8 @@ Use markdown tables for comparisons. Format numbers clearly.
 
 | 항목 | 값 |
 |------|-----|
-| **Model ID** | `global.anthropic.claude-sonnet-4-6` |
-| **Max Tokens** | 4,096 |
+| **Model ID** | `global.anthropic.claude-sonnet-5-6` |
+| **Max Tokens** | 8,192 |
 | **Streaming** | ConverseStreamCommand (SSE) |
 | **Tool Use** | 최대 5회 반복 (tool_use → 실행 → 재호출) |
 | **Context Window** | 최근 8개 메시지만 전송 (비용 제어) |
@@ -588,13 +588,13 @@ The CC-on-Bedrock AI Assistant is a conversational platform operations assistant
 │                                                                  │
 │  ┌────────────────────────────────────────────────────────────┐  │
 │  │  Bedrock Converse API (ConverseStreamCommand)              │  │
-│  │  Model: claude-sonnet-4-6 (global)                         │  │
+│  │  Model: claude-sonnet-5-6 (global)                         │  │
 │  │                                                            │  │
 │  │  System Prompt + User Message + Tool Config                │  │
 │  │           │                                                │  │
 │  │           ▼                                                │  │
 │  │  ┌─────────────────────────────────────────────┐           │  │
-│  │  │  Claude Sonnet 4.6 Response                  │           │  │
+│  │  │  Claude Sonnet 5.6 Response                  │           │  │
 │  │  │                                             │           │  │
 │  │  │  Text Response  or  Tool Use Request         │           │  │
 │  │  │  (streaming)        (tool_use stop reason)   │           │  │
@@ -706,8 +706,8 @@ Use markdown tables for comparisons. Format numbers clearly.
 
 | Setting | Value |
 |---------|-------|
-| **Model ID** | `global.anthropic.claude-sonnet-4-6` |
-| **Max Tokens** | 4,096 |
+| **Model ID** | `global.anthropic.claude-sonnet-5-6` |
+| **Max Tokens** | 8,192 |
 | **Streaming** | ConverseStreamCommand (SSE) |
 | **Tool Use** | Max 5 iterations (tool_use → execute → re-invoke) |
 | **Context Window** | Only last 8 messages sent (cost control) |

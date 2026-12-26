@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir \
     strands-agents-tools \
     boto3 \
     "bedrock-agentcore<=0.1.5" \
-    mcp \
+    "mcp<2" \
     httpx \
     httpx-sse \
     aws-requests-auth

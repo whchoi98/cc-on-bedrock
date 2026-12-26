@@ -47,7 +47,8 @@
 
 3. **Bedrock 모델 접근**: `ap-northeast-2` (서울) 리전에서 다음 모델이 활성화되어 있어야 합니다.
    - Claude Opus 4.6 (`global.anthropic.claude-opus-4-6-v1[1m]`)
-   - Claude Sonnet 4.6 (`global.anthropic.claude-sonnet-4-6[1m]`)
+   - Claude Sonnet 5.6 (`global.anthropic.claude-sonnet-5-6`)
+   - Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`)
    - AWS Console > Bedrock > Model access에서 활성화
 
 4. **서비스 쿼터 확인**:

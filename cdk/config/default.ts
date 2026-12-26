@@ -61,7 +61,7 @@ export const defaultConfig: CcOnBedrockConfig = {
   dashboardSubdomain: 'cconbedrock-dashboard',
   cognitoDomainPrefix: 'cc-on-bedrock',
   opusModelId: 'global.anthropic.claude-opus-4-6-v1[1m]',
-  sonnetModelId: 'global.anthropic.claude-sonnet-4-6[1m]',
+  sonnetModelId: 'global.anthropic.claude-sonnet-5-6',
   ecsHostInstanceType: 'm7g.4xlarge',
   ecsClusterName: 'cc-on-bedrock-devenv',
   dashboardInstanceType: 't4g.xlarge',

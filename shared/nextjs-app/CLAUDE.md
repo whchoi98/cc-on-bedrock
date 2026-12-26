@@ -37,7 +37,7 @@
 - `src/lib/slack-client.ts` - Slack 요청 검증, 메시지 전송, AI Runtime 호출
 - `src/lib/i18n.tsx` - 다국어(한/영) 지원
 - `src/lib/types.ts` - 공유 타입 정의
-- `src/middleware.ts` - 인증 + admin 라우트 보호
+- `src/proxy.ts` - 인증 + admin 라우트 보호 (Next.js 16 proxy, 이전 `middleware.ts`)
 
 ## Rules
 - Server Components 기본, 차트/인터랙티브 UI만 'use client'

@@ -183,9 +183,9 @@ ACCOUNT_ID=xxx python3 agent/lambda/create_targets.py
 
 - **IaC**: AWS CDK v2, Terraform >= 1.5, CloudFormation
 - **Container**: Docker (Ubuntu 24.04 / Amazon Linux 2023, ARM64)
-- **Frontend**: Next.js 14+ (App Router), Tailwind CSS, Recharts
+- **Frontend**: Next.js 16 (App Router), Tailwind CSS, Recharts
 - **Auth**: Amazon Cognito (OAuth 2.0 + OIDC) + NextAuth.js
-- **AI Models**: Bedrock Opus 4.6, Sonnet 4.6, Haiku 4.5
+- **AI Models**: Bedrock Opus 4.6, Sonnet 5.6, Haiku 5.5
 - **AI Framework**: Strands Agents, MCP Protocol, AgentCore Runtime/Gateway/Memory
 - **Backend**: DynamoDB, Lambda, EventBridge, EFS, ECS (EC2 mode)
 - **Networking**: CloudFront, ALB, VPC Endpoints, DNS Firewall, NAT Gateway
@@ -375,9 +375,9 @@ ACCOUNT_ID=xxx python3 agent/lambda/create_targets.py
 
 - **IaC**: AWS CDK v2, Terraform >= 1.5, CloudFormation
 - **컨테이너**: Docker (Ubuntu 24.04 / Amazon Linux 2023, ARM64)
-- **프론트엔드**: Next.js 14+ (App Router), Tailwind CSS, Recharts
+- **프론트엔드**: Next.js 16 (App Router), Tailwind CSS, Recharts
 - **인증**: Amazon Cognito (OAuth 2.0 + OIDC) + NextAuth.js
-- **AI 모델**: Bedrock Opus 4.6, Sonnet 4.6, Haiku 4.5
+- **AI 모델**: Bedrock Opus 4.6, Sonnet 5.6, Haiku 5.5
 - **AI 프레임워크**: Strands Agents, MCP Protocol, AgentCore Runtime/Gateway/Memory
 - **백엔드**: DynamoDB, Lambda, EventBridge, EFS, ECS (EC2 mode)
 - **네트워킹**: CloudFront, ALB, VPC Endpoints, DNS Firewall, NAT Gateway

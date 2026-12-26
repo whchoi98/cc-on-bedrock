@@ -92,7 +92,7 @@ Browser → CloudFront → ALB → EC2/ECS → AWS Services
 
 | 컴포넌트 | 역할 |
 |----------|------|
-| **Amazon Bedrock** | AI 모델 호스팅. Claude Opus 4.6 / Sonnet 4.6 모델 제공. ECS Task가 직접 호출 (Direct Mode) |
+| **Amazon Bedrock** | AI 모델 호스팅. Claude Opus 4.6 / Sonnet 5.6 모델 제공. ECS Task가 직접 호출 (Direct Mode) |
 | **Bedrock VPC Endpoint** | Bedrock API를 VPC 내부에서 호출. 트래픽이 인터넷을 거치지 않음 → 보안 + 저지연 |
 | **AgentCore Memory** | AI Assistant의 대화 기억 저장. 이전 대화 맥락을 유지하여 연속적 상담 가능 |
 
@@ -263,7 +263,7 @@ Browser → CloudFront → ALB → EC2/ECS → AWS Services
 
 | Component | Role |
 |-----------|------|
-| **Amazon Bedrock** | AI model hosting. Provides Claude Opus 4.6 / Sonnet 4.6 models. ECS Task calls directly (Direct Mode) |
+| **Amazon Bedrock** | AI model hosting. Provides Claude Opus 4.6 / Sonnet 5.6 models. ECS Task calls directly (Direct Mode) |
 | **Bedrock VPC Endpoint** | Invokes Bedrock API from within the VPC. Traffic does not traverse the internet → security + low latency |
 | **AgentCore Memory** | Stores AI Assistant conversation memory. Maintains previous conversation context for continuous consultation |
 

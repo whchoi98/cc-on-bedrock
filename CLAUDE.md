@@ -7,11 +7,11 @@ CDK(TypeScript), Terraform(HCL), CloudFormation(YAML) 3가지 IaC로 동일 인�
 ## Tech Stack
 - **IaC:** AWS CDK v2 (TypeScript), Terraform >= 1.5, CloudFormation (YAML)
 - **Container:** Docker (Ubuntu 24.04 / Amazon Linux 2023 ARM64)
-- **Frontend:** Next.js 14+ (App Router), Tailwind CSS, Recharts
+- **Frontend:** Next.js 16 (App Router), Tailwind CSS, Recharts
 - **Auth:** Amazon Cognito + NextAuth.js
 - **Backend Services:** DynamoDB (usage tracking), code-server, Claude Code CLI, Kiro CLI
 - **AWS Services:** ECS (EC2 Mode), ALB, CloudFront, DynamoDB, EventBridge, Lambda, EFS, Route 53, Secrets Manager, KMS
-- **AI Models:** Bedrock Opus 4.6 (`global.anthropic.claude-opus-4-6-v1[1m]`), Sonnet 4.6 (`global.anthropic.claude-sonnet-4-6[1m]`)
+- **AI Models:** Bedrock Opus 4.6 (`global.anthropic.claude-opus-4-6-v1[1m]`), Sonnet 5.6 (`global.anthropic.claude-sonnet-5-6`), Haiku 5.5 (`global.anthropic.claude-haiku-5-5`)
 - **Region:** ap-northeast-2 (Seoul)
 
 ## Project Structure

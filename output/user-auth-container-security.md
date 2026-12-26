@@ -338,8 +338,8 @@ Policy: Locked     ────────────────────�
 │  기본 사용자 (user 그룹)                               │
 │                                                      │
 │  Allow:                                              │
-│  • claude-sonnet-4-6-v1         (Sonnet 4.6)        │
-│  • claude-haiku-4-5-20251001    (Haiku 4.5)         │
+│  • claude-sonnet-5-6            (Sonnet 5.6)        │
+│  • claude-haiku-5-5             (Haiku 5.5)         │
 │                                                      │
 │  Deny (암묵적):                                       │
 │  • claude-opus-4-6-v1           (Opus 4.6)          │
@@ -351,8 +351,8 @@ Policy: Locked     ────────────────────�
 │                                                      │
 │  Allow:                                              │
 │  • claude-opus-4-6-v1           (Opus 4.6)          │
-│  • claude-sonnet-4-6-v1         (Sonnet 4.6)        │
-│  • claude-haiku-4-5-20251001    (Haiku 4.5)         │
+│  • claude-sonnet-5-6            (Sonnet 5.6)        │
+│  • claude-haiku-5-5             (Haiku 5.5)         │
 │  → 전체 모델 접근 가능                                 │
 └──────────────────────────────────────────────────────┘
 ```
@@ -461,6 +461,8 @@ Policy: Locked     ────────────────────�
 | 모델 | Input (1M tokens) | Output (1M tokens) | 5분 최대 비용 | 일일 예상 비용 (일반) |
 |------|-------------------|--------------------|--------------|---------------------|
 | **Opus 4.6** | $15.00 | $75.00 | ~$75 | $20~50 |
+| **Sonnet 5.6** | $2.00 | $10.00 | ~$10 | $3~10 |
+| **Haiku 5.5** | $0.10 | $0.50 | ~$0.5 | $0.1~0.6 |
 | **Sonnet 4.6** | $3.00 | $15.00 | ~$15 | $5~15 |
 | **Haiku 4.5** | $0.80 | $4.00 | ~$4 | $1~5 |
 
@@ -980,8 +982,8 @@ Policy: Locked     ────────────────────�
 │  Regular Users (user group)                          │
 │                                                      │
 │  Allow:                                              │
-│  • claude-sonnet-4-6-v1         (Sonnet 4.6)        │
-│  • claude-haiku-4-5-20251001    (Haiku 4.5)         │
+│  • claude-sonnet-5-6            (Sonnet 5.6)        │
+│  • claude-haiku-5-5             (Haiku 5.5)         │
 │                                                      │
 │  Deny (implicit):                                    │
 │  • claude-opus-4-6-v1           (Opus 4.6)          │
@@ -993,8 +995,8 @@ Policy: Locked     ────────────────────�
 │                                                      │
 │  Allow:                                              │
 │  • claude-opus-4-6-v1           (Opus 4.6)          │
-│  • claude-sonnet-4-6-v1         (Sonnet 4.6)        │
-│  • claude-haiku-4-5-20251001    (Haiku 4.5)         │
+│  • claude-sonnet-5-6            (Sonnet 5.6)        │
+│  • claude-haiku-5-5             (Haiku 5.5)         │
 │  → Full model access                                │
 └──────────────────────────────────────────────────────┘
 ```
@@ -1103,6 +1105,8 @@ Policy: Locked     ────────────────────�
 | Model | Input (1M tokens) | Output (1M tokens) | 5-min Max Cost | Daily Est. Cost (typical) |
 |-------|-------------------|--------------------|----------------|--------------------------|
 | **Opus 4.6** | $15.00 | $75.00 | ~$75 | $20~50 |
+| **Sonnet 5.6** | $2.00 | $10.00 | ~$10 | $3~10 |
+| **Haiku 5.5** | $0.10 | $0.50 | ~$0.5 | $0.1~0.6 |
 | **Sonnet 4.6** | $3.00 | $15.00 | ~$15 | $5~15 |
 | **Haiku 4.5** | $0.80 | $4.00 | ~$4 | $1~5 |
 

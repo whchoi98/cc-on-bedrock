@@ -13,7 +13,7 @@ import { listContainers } from "@/lib/aws-clients";
 import { getContainerMetrics } from "@/lib/cloudwatch-client";
 
 const region = process.env.AWS_REGION ?? "ap-northeast-2";
-const MODEL_ID = "global.anthropic.claude-sonnet-4-6";
+const MODEL_ID = "global.anthropic.claude-sonnet-5-6";
 
 function getBedrockClient() {
   return new BedrockRuntimeClient({ region });
@@ -110,6 +110,26 @@ async function executeTool(toolName: string): Promise<string> {
   } catch (e) { return JSON.stringify({ error: String(e) }); }
 }
 
+// One content block of a streamed assistant turn, assembled from its deltas.
+interface DraftBlock {
+  text?: string;
+  reasoning?: { text: string; signature?: string; redacted?: Uint8Array };
+  toolUseId?: string;
+  name?: string;
+  input?: string;
+}
+
+function toContentBlock(b: DraftBlock): ContentBlock[] {
+  if (b.toolUseId) {
+    return [{ toolUse: { toolUseId: b.toolUseId, name: b.name, input: b.input ? JSON.parse(b.input) : {} } }];
+  }
+  if (b.reasoning?.redacted) return [{ reasoningContent: { redactedContent: b.reasoning.redacted } }];
+  if (b.reasoning) {
+    return [{ reasoningContent: { reasoningText: { text: b.reasoning.text, signature: b.reasoning.signature } } }];
+  }
+  return b.text?.trim() ? [{ text: b.text }] : [];
+}
+
 // ── Converse API with tool use ──
 async function converseWithTools(
   userMessages: { role: string; content: string }[],
@@ -126,55 +146,65 @@ Use markdown tables for comparisons. Format numbers clearly.`;
     content: [{ text: m.content }],
   }));
 
+  let answered = false;
+  let stopReason = "";
+
   for (let iteration = 0; iteration < 5; iteration++) {
     try {
       const cmd = new ConverseStreamCommand({
         modelId: MODEL_ID, system: [{ text: systemPrompt }],
-        messages, toolConfig, inferenceConfig: { maxTokens: 4096 },
+        messages, toolConfig, inferenceConfig: { maxTokens: 8192 },
+        additionalModelRequestFields: { output_config: { effort: "low" } },
       });
 
       const resp = await getBedrockClient().send(cmd);
-      let text = "";
-      let stopReason = "";
-      const toolCalls: { id: string; name: string }[] = [];
-      let currentToolId = "";
-      let currentToolName = "";
+      stopReason = "";
+      answered = false;
+      // The assistant turn is sent back as received: reasoning blocks (with their
+      // signature) must be returned unchanged alongside the tool calls.
+      const blocks: DraftBlock[] = [];
 
       if (resp.stream) {
         for await (const ev of resp.stream) {
-          if (ev.contentBlockDelta?.delta?.text) {
-            text += ev.contentBlockDelta.delta.text;
-            send({ text: ev.contentBlockDelta.delta.text });
+          const toolStart = ev.contentBlockStart?.start?.toolUse;
+          if (toolStart) {
+            blocks[ev.contentBlockStart?.contentBlockIndex ?? blocks.length] = {
+              toolUseId: toolStart.toolUseId ?? "", name: toolStart.name ?? "", input: "",
+            };
+            send({ status: `tool: ${toolStart.name ?? ""}` });
           }
-          if (ev.contentBlockStart?.start?.toolUse) {
-            currentToolId = ev.contentBlockStart.start.toolUse.toolUseId ?? "";
-            currentToolName = ev.contentBlockStart.start.toolUse.name ?? "";
-            send({ status: `tool: ${currentToolName}` });
-          }
-          if (ev.contentBlockStop && currentToolName) {
-            toolCalls.push({ id: currentToolId, name: currentToolName });
-            currentToolName = "";
-            currentToolId = "";
+          const delta = ev.contentBlockDelta?.delta;
+          if (delta) {
+            const block = (blocks[ev.contentBlockDelta?.contentBlockIndex ?? 0] ??= {});
+            if (delta.text) {
+              block.text = (block.text ?? "") + delta.text;
+              if (delta.text.trim()) answered = true;
+              send({ text: delta.text });
+            }
+            if (delta.toolUse?.input) block.input = (block.input ?? "") + delta.toolUse.input;
+            const reasoning = delta.reasoningContent;
+            if (reasoning) {
+              block.reasoning ??= { text: "" };
+              if (reasoning.text) block.reasoning.text += reasoning.text;
+              if (reasoning.signature) block.reasoning.signature = (block.reasoning.signature ?? "") + reasoning.signature;
+              if (reasoning.redactedContent) block.reasoning.redacted = reasoning.redactedContent;
+            }
           }
           if (ev.messageStop) stopReason = ev.messageStop.stopReason ?? "";
           if (ev.metadata?.usage) send({ usage: ev.metadata.usage });
         }
       }
 
+      const toolCalls = blocks.filter((b) => b?.toolUseId);
       if (stopReason === "tool_use" && toolCalls.length > 0) {
-        const assistantContent: ContentBlock[] = [];
-        if (text) assistantContent.push({ text });
-        for (const tc of toolCalls) {
-          assistantContent.push({ toolUse: { toolUseId: tc.id, name: tc.name, input: {} } });
-        }
-        messages.push({ role: "assistant", content: assistantContent });
+        messages.push({ role: "assistant", content: blocks.flatMap(toContentBlock) });
 
         const toolResults: ContentBlock[] = [];
         for (const tc of toolCalls) {
-          const result = await executeTool(tc.name);
+          const result = await executeTool(tc.name ?? "");
           toolResults.push({
             toolResult: {
-              toolUseId: tc.id,
+              toolUseId: tc.toolUseId,
               content: [{ text: result }] as ToolResultContentBlock[],
             },
           });
@@ -188,8 +218,17 @@ Use markdown tables for comparisons. Format numbers clearly.`;
     } catch (err) {
       console.error(`[AI] Converse iteration ${iteration}:`, (err as Error).message);
       send({ text: `\n\nError: ${(err as Error).message}` });
-      break;
+      return;
     }
+  }
+
+  if (!answered || stopReason === "refusal" || stopReason === "content_filtered") {
+    console.warn(`[AI] No complete answer (stopReason: ${stopReason})`);
+    send({
+      text: lang === "ko"
+        ? `\n\n답변을 완성하지 못했습니다 (중단 사유: ${stopReason}). 질문을 바꿔 다시 시도해 주세요.`
+        : `\n\nThe answer could not be completed (stop reason: ${stopReason}). Please rephrase and try again.`,
+    });
   }
 }
 
@@ -220,7 +259,7 @@ export async function POST(req: NextRequest) {
       };
 
       try {
-        send({ status: "Analyzing with Claude Sonnet 4.6..." });
+        send({ status: "Analyzing with Claude Sonnet 5.6..." });
         await converseWithTools(userMessages.slice(-8), lang, send);
         send({ status: "" });
         send({ done: true, via: "Bedrock Converse + Tool Use (Direct)" });

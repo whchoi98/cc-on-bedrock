@@ -26,6 +26,9 @@ ecs_client = boto3.client("ecs")
 
 # Bedrock pricing (ap-northeast-2, per 1M tokens)
 PRICING = {
+    "claude-sonnet-5-6": {"input": 2.0, "output": 10.0},
+    # Prompts over 100K tokens cost more (0.50 / 2.50); not modeled here.
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50},
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0},
     "claude-opus-4-6": {"input": 15.0, "output": 75.0},
     "claude-haiku-4-5": {"input": 0.80, "output": 4.0},
